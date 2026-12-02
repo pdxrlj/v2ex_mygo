@@ -59,12 +59,16 @@ func loadNotificationPollSettings(settings *repo.Settings) (bool, int) {
 }
 
 // setNav switches the visible section, marking the messages page read once
-// the user leaves it.
+// the user leaves it. Opening settings asks the site for the web session's
+// current check-in state, so the card does not show an old reading.
 func (v *View) setNav(id string) {
 	previous := v.Nav
 	v.Nav = id
 	if previous == "messages" && id != "messages" {
 		v.markNotificationsSeen()
+	}
+	if id == "settings" && previous != "settings" {
+		v.refreshWebSession()
 	}
 }
 

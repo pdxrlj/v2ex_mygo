@@ -36,10 +36,10 @@ type View struct {
 	Filter       int // 0 all, 1 favorites
 
 	_client *api.Client
-	// ctx is the window's UI context, captured in Draw. It is stable for
-	// the window's life and lets ShowToast queue a toast from any method
-	// that runs while the view is building.
-	ctx *ui.Context
+	// toastMu guards toastQueue, the messages ShowToast queues for the
+	// next frame to show on its context.
+	toastMu    sync.Mutex
+	toastQueue []string
 
 	// nodeLayout is the node list's saved arrangement: pinned nodes and the
 	// custom order of the rest. PinListState and NormalListState are its two
@@ -91,6 +91,13 @@ type View struct {
 	webNotice   string
 	webNoticeOK bool
 	webEpoch    int
+	// webDailyClaimed, webDailyDays and webDailyDate hold today's check-in
+	// state as the site last reported it; webDailyKnown tells a successful
+	// reading from one that has not happened yet.
+	webDailyClaimed bool
+	webDailyDays    int
+	webDailyDate    string
+	webDailyKnown   bool
 	// webBalanceRequested marks that the balance was asked for once, so the
 	// profile page does not retry it every frame.
 	webBalanceRequested bool
@@ -213,7 +220,19 @@ func NewView(client *api.Client, proxyURL string) *View {
 // Draw builds the whole window: a header across it, then the sidebar, the
 // node list and the detail, side by side.
 func (v *View) Draw(c *ui.Context) {
-	v.ctx = c
+	useAppTheme(c)
+
+	// ShowToast runs while a build is in progress or from background
+	// work, when there is no context to queue on; show what it queued
+	// on this frame's context.
+	v.toastMu.Lock()
+	toasts := v.toastQueue
+	v.toastQueue = nil
+	v.toastMu.Unlock()
+	for _, msg := range toasts {
+		c.Toast(msg)
+	}
+
 	v.notifOnce.Do(func() { go v.pollNotifications() })
 	v.webOnce.Do(func() { go v.autoSignInLoop() })
 	v.subOnce.Do(func() { go v.pollSubscriptions() })

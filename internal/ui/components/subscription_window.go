@@ -44,6 +44,7 @@ func OpenSubscriptionWindow(v *View) {
 		MinHeight:       360,
 		BackgroundColor: "light-dark(#f5f6f8, #16181c)",
 		Content: ui.View(func(c *ui.Context) {
+			useAppTheme(c)
 			t := c.Theme()
 			items, err := v.SubscriptionsRepo.Notifications(200)
 

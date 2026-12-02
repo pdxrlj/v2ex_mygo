@@ -42,9 +42,11 @@ func OpenTopicWindow(v *View, topic api.TopicInfo) {
 		topicID:      topic.ID,
 		repliesMD:    map[int]*markdown.Options{},
 		splitPercent: loadTopicSplit(v.SettingsRepo),
-		// The body's pictures load through the app's proxy too.
-		body: markdown.Options{LoadImage: markdownImages(v.ProxyURL)},
 	}
+	// The body's pictures load through the app's proxy too, and open in
+	// the window's lightbox.
+	tw.body.LoadImage = markdownImages(tw.proxy)
+	tw.body.Block = tw.markdownPictureBlock
 
 	tw.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:  topic.Title,
@@ -103,6 +105,9 @@ type TopicWindow struct {
 	body      markdown.Options
 	repliesMD map[int]*markdown.Options
 
+	// lightbox is the picture shown over the window, or nil when none is.
+	lightbox *lightbox
+
 	bodyScroll  ui.ScrollState
 	replyScroll ui.ScrollState
 
@@ -142,6 +147,7 @@ func invalidateTopicWindow() {
 }
 
 func (t *TopicWindow) Draw(c *ui.Context) {
+	useAppTheme(c)
 	t.load()
 	if pending := t.takePendingTopic(); pending != nil {
 		t.topic = pending
@@ -189,7 +195,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 										Children(func() {
 											ui.Column(c).FillWidth().
 												Children(func() {
-													markdown.View(c, t.topic.Content, &t.body)
+													t.replyContent(c, t.topic.Content, &t.body)
 												})
 										})
 
@@ -230,6 +236,8 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 			})
 		}
 	})
+
+	t.pictureOverlay(c)
 }
 
 // topicNavHeight is the window's own title bar, which replaces the system's.
@@ -801,7 +809,7 @@ const maxReplyDepth = 3
 
 // maxReplyPictureHeight is the tallest a reply's picture shows in the pane.
 // A smaller picture keeps its own size; a taller one becomes a thumbnail,
-// which shows its original in the browser when clicked.
+// which opens its original in the lightbox when clicked.
 const maxReplyPictureHeight = 260
 
 // maxReplyEmoticonHeight is the size an emoji or sticker shows at in a
@@ -912,7 +920,10 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 
 	md, ok := t.repliesMD[reply.ID]
 	if !ok {
-		md = &markdown.Options{LoadImage: markdownImages(t.proxy)}
+		md = &markdown.Options{
+			LoadImage: markdownImages(t.proxy),
+			Block:     t.markdownPictureBlock,
+		}
 		t.repliesMD[reply.ID] = md
 	}
 
@@ -1025,10 +1036,10 @@ func squarePicture(img ui.ImageSource) bool {
 	return ratio >= 0.7 && ratio <= 1.4
 }
 
-// replyContent draws a reply's text and the pictures it links to: a bare
-// picture address shows its picture below the text once it loads. While it
-// loads, or when it is not a picture after all, the address stays in the
-// text as written.
+// replyContent draws a reply's text, or the topic body, and the pictures it
+// links to: a bare picture address shows its picture below the text once it
+// loads. While it loads, or when it is not a picture after all, the address
+// stays in the text as written.
 func (t *TopicWindow) replyContent(c *ui.Context, content string, md *markdown.Options) {
 	drawn := false
 	start := 0
@@ -1049,11 +1060,13 @@ func (t *TopicWindow) replyContent(c *ui.Context, content string, md *markdown.O
 		if emoticon {
 			ui.Image(c, img).Height(maxReplyEmoticonHeight).
 				AlignSelf(ui.Start).
-				Radius(4)
+				Radius(4).
+				Cursor(ui.CursorPointer).
+				Tooltip("点击查看原图").
+				OnClick(func() { t.showPicture(img, link.url) })
 		} else {
 			// A picture keeps its own size until it would be taller than the
-			// cap; a taller one becomes a thumbnail that opens its original
-			// on a click.
+			// cap; a taller one becomes a thumbnail that opens the lightbox.
 			_, height := ui.ImageSize(img)
 			ui.Image(c, img).Height(min(height, maxReplyPictureHeight)).
 				MaxWidthPercent(100).
@@ -1061,9 +1074,7 @@ func (t *TopicWindow) replyContent(c *ui.Context, content string, md *markdown.O
 				Radius(8).
 				Cursor(ui.CursorPointer).
 				Tooltip("点击查看原图").
-				OnClick(func() {
-					go mygo.Shell.OpenExternal(link.url)
-				})
+				OnClick(func() { t.showPicture(img, link.url) })
 		}
 		start = link.end
 		drawn = true

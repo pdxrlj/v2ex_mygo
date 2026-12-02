@@ -77,3 +77,35 @@ func TestParseDailyDays(t *testing.T) {
 		t.Errorf("parseDailyDays() = %d, want 0", got)
 	}
 }
+
+// TestDailyClaimed checks the mission page's claimed message.
+func TestDailyClaimed(t *testing.T) {
+	if !dailyClaimed(`<div class="cell"><span class="gray">每日登录奖励已领取</span></div>`) {
+		t.Error("dailyClaimed() = false for the claimed page")
+	}
+	if dailyClaimed(`<a href="/mission/daily/redeem?once=123">领取每日登录奖励</a>`) {
+		t.Error("dailyClaimed() = true for the unclaimed page")
+	}
+}
+
+// TestParseDailyStatus checks that the mission page yields the claimed
+// state and streak, and that an unrecognized page is an error rather than a
+// guess of "unclaimed".
+func TestParseDailyStatus(t *testing.T) {
+	claimed, days, err := parseDailyStatus(
+		`<div>每日登录奖励已领取</div><div>已连续登录 12 天</div>`)
+	if err != nil || !claimed || days != 12 {
+		t.Errorf("claimed page = (%v, %d, %v), want (true, 12, nil)", claimed, days, err)
+	}
+
+	claimed, days, err = parseDailyStatus(
+		`<a href="/mission/daily/redeem?once=123">领取每日登录奖励</a>` +
+			`<div>连续签到：7 天</div>`)
+	if err != nil || claimed || days != 7 {
+		t.Errorf("unclaimed page = (%v, %d, %v), want (false, 7, nil)", claimed, days, err)
+	}
+
+	if _, _, err := parseDailyStatus(`<html><body>maintenance</body></html>`); err == nil {
+		t.Error("unrecognized page returned no error")
+	}
+}

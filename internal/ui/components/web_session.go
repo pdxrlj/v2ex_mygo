@@ -39,6 +39,16 @@ func (v *View) webSnapshot() (cookie, balance string, busy bool, notice string, 
 	return v.webCookie, v.webBalance, v.webBusy, v.webNotice, v.webNoticeOK
 }
 
+// webDailySnapshot copies today's check-in state for the settings card. A
+// reading from an earlier day no longer describes today, so it counts as
+// unknown until the site is asked again.
+func (v *View) webDailySnapshot() (claimed bool, days int, known bool) {
+	v.webMu.Lock()
+	defer v.webMu.Unlock()
+	known = v.webDailyKnown && v.webDailyDate == time.Now().Format("2006-01-02")
+	return v.webDailyClaimed, v.webDailyDays, known
+}
+
 // saveWebCookie keeps a refreshed session cookie, encrypted at rest, and
 // bumps the epoch so a request of the old session cannot write its result.
 func (v *View) saveWebCookie(cookie string) {
@@ -146,9 +156,9 @@ func (v *View) maybeAutoSignIn() {
 	go v.signInNow(proxy)
 }
 
-// maybeRefreshWebBalanceForProfile reads the balance once when the member is
-// signed in through the web login and it is still unknown, so the profile
-// page can show it.
+// maybeRefreshWebBalanceForProfile reads the balance and today's check-in
+// state once when the member is signed in through the web login and the
+// balance is still unknown, so the profile page can show it.
 func (v *View) maybeRefreshWebBalanceForProfile() {
 	v.webMu.Lock()
 	fetch := v.webCookie != "" && v.webBalance == "" && !v.webBusy && !v.webBalanceRequested
@@ -159,12 +169,14 @@ func (v *View) maybeRefreshWebBalanceForProfile() {
 	v.webMu.Unlock()
 
 	if fetch {
-		go v.refreshWebBalance(proxy)
+		go v.refreshWebStatus(proxy)
 	}
 }
 
 // signInNow claims the daily bonus with the saved cookie and reads the
-// balance after it, in the background.
+// balance after it, in the background. The site confirms the claim before
+// the card reports it, so the status never shows a check-in that did not
+// happen.
 func (v *View) signInNow(proxy string) {
 	v.webMu.Lock()
 	if v.webBusy {
@@ -203,7 +215,8 @@ func (v *View) signInNow(proxy string) {
 		return // the session was replaced or dropped while signing in
 	}
 	v.saveWebCookie(session.CookieHeader())
-	_ = v.SettingsRepo.Set(repo.LastSignInKey, time.Now().Format("2006-01-02"))
+	today := time.Now().Format("2006-01-02")
+	_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
 
 	notice := "签到成功"
 	if already {
@@ -212,13 +225,27 @@ func (v *View) signInNow(proxy string) {
 	if days > 0 {
 		notice += fmt.Sprintf("，已连续 %d 天", days)
 	}
-	v.finishWeb(balance, notice, true)
+
+	v.webMu.Lock()
+	v.webBusy = false
+	if balance != "" {
+		v.webBalance = balance
+	}
+	v.webDailyClaimed = true
+	v.webDailyDays = days
+	v.webDailyDate = today
+	v.webDailyKnown = true
+	v.webNotice = notice
+	v.webNoticeOK = true
+	v.webMu.Unlock()
 	v.invalidate()
 }
 
-// refreshWebBalance reads the coin balance with the saved cookie, in the
-// background.
-func (v *View) refreshWebBalance(proxy string) {
+// refreshWebStatus reads the coin balance and today's check-in state from
+// the site with the saved cookie, in the background. The check-in state is
+// read from the mission page every time, so it reflects a bonus claimed in
+// a browser as well as one claimed here.
+func (v *View) refreshWebStatus(proxy string) {
 	v.webMu.Lock()
 	if v.webBusy {
 		v.webMu.Unlock()
@@ -243,10 +270,17 @@ func (v *View) refreshWebBalance(proxy string) {
 		return
 	}
 
-	balance, err := session.Balance()
-	if err != nil {
+	balance, balanceErr := session.Balance()
+	if errors.Is(balanceErr, api.ErrWebSignedOut) {
 		if v.webEpochCurrent(epoch) {
-			v.webRequestFailed(err, "读取余额失败")
+			v.webRequestFailed(api.ErrWebSignedOut, "")
+		}
+		return
+	}
+	claimed, days, dailyErr := session.DailyStatus()
+	if errors.Is(dailyErr, api.ErrWebSignedOut) {
+		if v.webEpochCurrent(epoch) {
+			v.webRequestFailed(api.ErrWebSignedOut, "")
 		}
 		return
 	}
@@ -254,8 +288,49 @@ func (v *View) refreshWebBalance(proxy string) {
 		return
 	}
 	v.saveWebCookie(session.CookieHeader())
-	v.finishWeb(balance, "余额已更新", true)
+
+	today := time.Now().Format("2006-01-02")
+	v.webMu.Lock()
+	v.webBusy = false
+	if balanceErr == nil {
+		v.webBalance = balance
+	}
+	if dailyErr == nil {
+		v.webDailyClaimed = claimed
+		v.webDailyDays = days
+		v.webDailyDate = today
+		v.webDailyKnown = true
+	}
+	switch {
+	case balanceErr != nil && dailyErr != nil:
+		v.webNotice = "读取余额和签到状态失败：" + balanceErr.Error()
+		v.webNoticeOK = false
+	case balanceErr != nil:
+		v.webNotice = "读取余额失败：" + balanceErr.Error()
+		v.webNoticeOK = false
+	case dailyErr != nil:
+		v.webNotice = "读取签到状态失败：" + dailyErr.Error()
+		v.webNoticeOK = false
+	default:
+		v.webNotice = "余额和签到状态已更新"
+		v.webNoticeOK = true
+	}
+	v.webMu.Unlock()
 	v.invalidate()
+}
+
+// refreshWebSession checks the saved web session in the background when the
+// settings page opens, so its card shows the site's current check-in state
+// instead of an old reading.
+func (v *View) refreshWebSession() {
+	v.webMu.Lock()
+	cookie := v.webCookie
+	proxy := v.webProxy
+	v.webMu.Unlock()
+
+	if cookie != "" {
+		go v.refreshWebStatus(proxy)
+	}
 }
 
 // onWebLogin takes the cookie the login window captured and reads the
@@ -271,9 +346,13 @@ func (v *View) onWebLogin(cookie, proxy string) {
 	v.webMu.Lock()
 	v.webBalance = ""
 	v.webBusy = false
+	v.webDailyClaimed = false
+	v.webDailyDays = 0
+	v.webDailyDate = ""
+	v.webDailyKnown = false
 	v.webMu.Unlock()
-	v.setWebNotice("登录成功，正在读取余额…", true)
-	go v.refreshWebBalance(proxy)
+	v.setWebNotice("登录成功，正在读取余额和签到状态…", true)
+	go v.refreshWebStatus(proxy)
 	v.invalidate()
 	invalidateTopicWindow()
 }
@@ -286,6 +365,10 @@ func (v *View) clearWebSession() {
 	v.webBalance = ""
 	v.webBusy = false
 	v.webBalanceRequested = false
+	v.webDailyClaimed = false
+	v.webDailyDays = 0
+	v.webDailyDate = ""
+	v.webDailyKnown = false
 	v.webMu.Unlock()
 	v.setWebNotice("已退出网页登录", true)
 
@@ -331,6 +414,7 @@ func (v *View) applyAutoSignIn() {
 func (v *View) webSessionCard(c *ui.Context) {
 	t := c.Theme()
 	cookie, balance, busy, notice, noticeOK := v.webSnapshot()
+	dailyClaimed, dailyDays, dailyKnown := v.webDailySnapshot()
 
 	ui.Column(c).FillWidth().
 		Padding(12, 14).
@@ -342,7 +426,7 @@ func (v *View) webSessionCard(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
 					ui.Text(c, "V2EX 网页登录").FontSize(13).
 						FontWeight(600).TextColor(t.Text)
-					ui.Text(c, "用于每日签到和铜币余额；Cookie 以 Windows DPAPI 加密保存在本机。").
+					ui.Text(c, "用于每日签到和铜币余额；签到状态实时读取 V2EX，Cookie 以 Windows DPAPI 加密保存在本机。").
 						FontSize(11).TextColor(t.TextMuted)
 				})
 
@@ -368,6 +452,31 @@ func (v *View) webSessionCard(c *ui.Context) {
 				ui.Text(c, value).FontSize(12).FontWeight(600).TextColor(t.Text)
 			})
 
+			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "今日签到").FontSize(11).TextColor(t.TextMuted)
+				value, color := "—", t.TextMuted
+				switch {
+				case cookie == "":
+					value = "未登录"
+				case !dailyKnown:
+					if busy {
+						value = "检查中…"
+					} else {
+						value = "状态未知"
+					}
+				case dailyClaimed:
+					value = "已签到"
+					if dailyDays > 0 {
+						value += fmt.Sprintf(" · 连续 %d 天", dailyDays)
+					}
+					color = t.Success
+				default:
+					value = "未签到"
+					color = t.Warning
+				}
+				ui.Text(c, value).FontSize(12).FontWeight(600).TextColor(color)
+			})
+
 			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
 				label := "网页登录"
 				if cookie != "" {
@@ -383,8 +492,8 @@ func (v *View) webSessionCard(c *ui.Context) {
 					v.webActionButton(c, "签到", func() {
 						go v.signInNow(v.ProxyURL)
 					})
-					v.webActionButton(c, "刷新余额", func() {
-						go v.refreshWebBalance(v.ProxyURL)
+					v.webActionButton(c, "刷新状态", func() {
+						go v.refreshWebStatus(v.ProxyURL)
 					})
 					v.webActionButton(c, "退出登录", v.clearWebSession)
 				}

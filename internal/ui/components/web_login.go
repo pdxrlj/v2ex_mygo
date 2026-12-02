@@ -78,6 +78,7 @@ func OpenWebLoginWindow(onDone func(cookie string)) {
 		MinHeight:       520,
 		BackgroundColor: "light-dark(#f5f6f8, #16181c)",
 		Content: ui.View(func(c *ui.Context) {
+			useAppTheme(c)
 			t := c.Theme()
 			ui.Column(c).Fill().Children(func() {
 				ui.Row(c).FillWidth().Padding(12, 14).Gap(10).

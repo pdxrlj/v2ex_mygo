@@ -51,6 +51,7 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 		DisableMaximize: true,
 		BackgroundColor: "light-dark(#f5f6f8, #16181c)",
 		Content: ui.View(func(c *ui.Context) {
+			useAppTheme(c)
 			t := c.Theme()
 
 			ui.Column(c).Fill().Padding(14).Gap(8).

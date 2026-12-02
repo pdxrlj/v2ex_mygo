@@ -96,8 +96,38 @@ func (w *WebSession) CookieHeader() string {
 	return strings.Join(parts, "; ")
 }
 
+// DailyStatus reports whether today's login bonus has already been claimed
+// and the streak the mission page shows. It reads the page every time, so
+// the answer is the site's, not a local record that may disagree with it.
+func (w *WebSession) DailyStatus() (claimed bool, days int, err error) {
+	daily, err := w.get("/mission/daily", "")
+	if err != nil {
+		return false, 0, err
+	}
+	if w.signedOut(daily) {
+		return false, 0, ErrWebSignedOut
+	}
+	return parseDailyStatus(daily.String())
+}
+
+// parseDailyStatus reads the claimed state of the mission page. A page with
+// neither the claimed message nor a redeem link is not one this client can
+// read, so it reports an error instead of guessing that today is unclaimed.
+func parseDailyStatus(html string) (claimed bool, days int, err error) {
+	days = parseDailyDays(html)
+	switch {
+	case dailyClaimed(html):
+		return true, days, nil
+	case dailyOncePattern.MatchString(html):
+		return false, days, nil
+	default:
+		return false, days, errors.New("无法解析签到页面")
+	}
+}
+
 // SignIn claims the daily bonus. already reports that it was claimed before
-// today, and days is the streak the site shows, 0 when it names none.
+// today, and days is the streak the site shows, 0 when it names none. A nil
+// error means the mission page confirmed the bonus as claimed.
 func (w *WebSession) SignIn() (already bool, days int, err error) {
 	daily, err := w.get("/mission/daily", "")
 	if err != nil {
@@ -109,7 +139,7 @@ func (w *WebSession) SignIn() (already bool, days int, err error) {
 
 	html := daily.String()
 	days = parseDailyDays(html)
-	if strings.Contains(html, "每日登录奖励已领取") {
+	if dailyClaimed(html) {
 		return true, days, nil
 	}
 
@@ -126,10 +156,21 @@ func (w *WebSession) SignIn() (already bool, days int, err error) {
 	// The mission page flips its button once the bonus is claimed, which
 	// tells whether the redeem call went through.
 	confirm, err := w.get("/mission/daily", "")
-	if err == nil && strings.Contains(confirm.String(), "每日登录奖励已领取") {
-		days = parseDailyDays(confirm.String())
+	if err != nil {
+		return false, days, err
 	}
-	return false, days, nil
+	if w.signedOut(confirm) {
+		return false, 0, ErrWebSignedOut
+	}
+	if !dailyClaimed(confirm.String()) {
+		return false, days, errors.New("签到未生效，请稍后重试")
+	}
+	return false, parseDailyDays(confirm.String()), nil
+}
+
+// dailyClaimed tells whether the mission page says today's bonus is claimed.
+func dailyClaimed(html string) bool {
+	return strings.Contains(html, "每日登录奖励已领取")
 }
 
 // Balance returns the coin balance as the site shows it, for example
