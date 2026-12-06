@@ -183,6 +183,10 @@ type nodeTopicList struct {
 	// thread.
 	loaded    bool
 	requested bool
+
+	// generation invalidates an in-flight page when the list is refreshed,
+	// so an older page cannot append its topics to the new list.
+	generation int
 }
 
 // snapshot copies what the detail draws, so the background fetch can
@@ -575,8 +579,9 @@ func (v *View) nodeTopicList(nodeName string) *nodeTopicList {
 		list.loaded = true
 		list.mu.Lock()
 		list.loading = true
+		gen := list.generation
 		list.mu.Unlock()
-		go v.fetchNodeTopics(nodeName, list, 1)
+		go v.fetchNodeTopics(nodeName, list, 1, gen)
 	}
 	return list
 }
@@ -606,11 +611,13 @@ func (v *View) refreshNodeTopics(nodeName string) {
 	list.pages = 0
 	list.loadErr = ""
 	list.loading = true
+	list.generation++
+	gen := list.generation
 	list.mu.Unlock()
 
 	// The refreshed list starts from the top, as a new node's list does.
 	v.TopicScroll.X, v.TopicScroll.Y = 0, 0
-	go v.fetchNodeTopics(nodeName, list, 1)
+	go v.fetchNodeTopics(nodeName, list, 1, gen)
 	v.invalidate()
 }
 
@@ -618,12 +625,14 @@ func (v *View) refreshNodeTopics(nodeName string) {
 // on page 1 and appending after. The page's posters come along with it. The
 // frame draws a loading state until the fetch redraws the window, so a slow
 // request never stalls the interface.
-func (v *View) fetchNodeTopics(nodeName string, list *nodeTopicList, page int) {
+func (v *View) fetchNodeTopics(nodeName string, list *nodeTopicList, page, gen int) {
 	topics, pagination, err := api.NewNode(v._client).Topics(nodeName, page)
 	if err != nil {
 		list.mu.Lock()
-		list.loading = false
-		list.loadErr = "获取节点主题失败"
+		if gen == list.generation {
+			list.loading = false
+			list.loadErr = "获取节点主题失败"
+		}
 		list.mu.Unlock()
 		v.invalidate()
 		return
@@ -634,11 +643,17 @@ func (v *View) fetchNodeTopics(nodeName string, list *nodeTopicList, page int) {
 	posters, _ := api.NewTopic(v._client).NodePagePosters(nodeName, page)
 
 	list.mu.Lock()
+	if gen != list.generation {
+		// The list was refreshed while this page loaded; the refresh owns
+		// the list now and this older page must not append to it.
+		list.mu.Unlock()
+		return
+	}
 	list.loadErr = ""
 	if page == 1 {
-		list.topics = topics
+		list.topics = appendUniqueTopics(nil, topics)
 	} else {
-		list.topics = append(list.topics, topics...)
+		list.topics = appendUniqueTopics(list.topics, topics)
 	}
 	list.page = page
 	list.pages = pagination.Pages
@@ -654,6 +669,28 @@ func (v *View) fetchNodeTopics(nodeName string, list *nodeTopicList, page int) {
 	list.mu.Unlock()
 
 	v.invalidate()
+}
+
+// appendUniqueTopics appends the topics of page whose ids are not in list
+// yet. V2EX pages by offset, so a topic posted while the reader scrolls can
+// move from the end of one page to the start of the next and otherwise
+// appear twice.
+func appendUniqueTopics(list []api.TopicInfo, page []api.TopicInfo) []api.TopicInfo {
+	if len(page) == 0 {
+		return list
+	}
+	seen := make(map[int]struct{}, len(list)+len(page))
+	for _, topic := range list {
+		seen[topic.ID] = struct{}{}
+	}
+	for _, topic := range page {
+		if _, ok := seen[topic.ID]; ok {
+			continue
+		}
+		seen[topic.ID] = struct{}{}
+		list = append(list, topic)
+	}
+	return list
 }
 
 // maybeLoadMoreTopics appends the next page when the detail's topic list
@@ -677,11 +714,12 @@ func (v *View) maybeLoadMoreTopics(nodeName string) {
 		return
 	}
 	page := list.page + 1
+	gen := list.generation
 	list.loading = true
 	list.mu.Unlock()
 
 	list.requested = true
-	go v.fetchNodeTopics(nodeName, list, page)
+	go v.fetchNodeTopics(nodeName, list, page, gen)
 }
 
 // fadeDivider paints a border that is transparent at both ends and takes
