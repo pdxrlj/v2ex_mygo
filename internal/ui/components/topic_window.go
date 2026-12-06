@@ -131,6 +131,9 @@ type TopicWindow struct {
 	body         markdown.Options
 	bodyPictures []pictureLink
 	repliesMD    map[int]*markdown.Options
+	// base64Open records which replies show their decoded Base64 text,
+	// keyed by reply id. The UI thread owns it.
+	base64Open map[int]bool
 
 	// lightbox is the picture shown over the window, or nil when none is.
 	lightbox *lightbox
@@ -1482,6 +1485,9 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 			})
 
 			t.replyContent(c, node.content, node.pictures, md)
+			if blocks := findBase64Blocks(node.content); len(blocks) > 0 {
+				t.replyBase64(c, reply.ID, blocks)
+			}
 		})
 	})
 }
