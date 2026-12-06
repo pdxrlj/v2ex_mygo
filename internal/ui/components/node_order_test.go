@@ -81,6 +81,35 @@ func TestNodeLayoutRoundTrip(t *testing.T) {
 	}
 }
 
+func TestFavoriteCacheInvalidation(t *testing.T) {
+	conn, err := database.Open(filepath.Join(t.TempDir(), "mygo.db"))
+	if err != nil {
+		t.Fatalf("database.Open: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+
+	favorites := repo.NewFavorites(conn)
+	v := &View{FavoritesRepo: favorites}
+
+	if v.favoritesCount() != 0 {
+		t.Fatalf("fresh count = %d, want 0", v.favoritesCount())
+	}
+	if _, err := favorites.ToggleFavorite("go", "Go 语言"); err != nil {
+		t.Fatalf("ToggleFavorite: %v", err)
+	}
+	if v.favoritesCount() != 0 {
+		t.Errorf("cached count = %d before invalidation, want 0", v.favoritesCount())
+	}
+
+	v.invalidateFavorites()
+	if !v.isFavorite("go") {
+		t.Error("isFavorite(go) = false after invalidation, want true")
+	}
+	if got := v.favoritesCount(); got != 1 {
+		t.Errorf("count = %d, want 1", got)
+	}
+}
+
 func TestNodeLayoutBrokenJSON(t *testing.T) {
 	conn, err := database.Open(filepath.Join(t.TempDir(), "mygo.db"))
 	if err != nil {

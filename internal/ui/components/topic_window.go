@@ -24,15 +24,22 @@ import (
 
 // topicWindow is the single topic window the app keeps open. Opening a
 // topic while one is shown closes it first, so the detail never stacks
-// windows. The reference also keeps the open window alive.
-var topicWindow *mygo.Window
+// windows. The reference also keeps the open window alive. The background
+// subscription check invalidates it, so topicWindowMu guards the pointer.
+var (
+	topicWindowMu sync.Mutex
+	topicWindow   *mygo.Window
+)
 
 // OpenTopicWindow opens a window showing one topic: its body on top, fixed,
 // and every reply below it, scrolling in the space left.
 func OpenTopicWindow(v *View, topic api.TopicInfo) {
-	if topicWindow != nil {
-		topicWindow.Close()
-		topicWindow = nil
+	topicWindowMu.Lock()
+	old := topicWindow
+	topicWindow = nil
+	topicWindowMu.Unlock()
+	if old != nil {
+		old.Close()
 	}
 
 	tw := &TopicWindow{
@@ -60,14 +67,19 @@ func OpenTopicWindow(v *View, topic api.TopicInfo) {
 		TitleBarStyle:     mygo.TitleBarHidden,
 		HideWindowButtons: true,
 	})
+	topicWindowMu.Lock()
 	topicWindow = tw.win
+	topicWindowMu.Unlock()
 	// Closing the window by hand drops the reference, so the next topic
 	// opens a fresh one. The check keeps a replaced window's close event
 	// from clearing its successor.
 	tw.win.OnClosed(func() {
+		tw.stopInvalidate()
+		topicWindowMu.Lock()
 		if topicWindow == tw.win {
 			topicWindow = nil
 		}
+		topicWindowMu.Unlock()
 		if tw.splitDirty {
 			tw.saveSplit()
 		}
@@ -92,18 +104,33 @@ type TopicWindow struct {
 	err    error
 	loaded bool
 
-	// mu guards replies, replyIDs and loading, which a background reader
-	// fills while the window draws.
+	// mu guards replies, replyIDs, the paging state and the flags a
+	// background reader fills while the window draws.
 	mu       sync.Mutex
 	replies  []api.ReplyInfo
 	replyIDs map[int]struct{} // ids already in replies, to drop page overlaps
+	page     int              // last reply page loaded, 0 until the first
+	pages    int              // pages the first reply response reported
 	loading  bool
+	replyErr string
+	// replyRev changes whenever replies change; the UI thread rebuilds the
+	// conversation thread when it differs from threadRev.
+	replyRev int
+	// generation invalidates a background first-page load when a post has
+	// reloaded the replies meanwhile.
+	generation int
+
+	// thread is the reply list folded into conversations, rebuilt only when
+	// replies change rather than on every frame.
+	thread    []replyNode
+	threadRev int
 
 	// body holds the topic's Markdown; repliesMD holds one Options per
-	// reply id, so each keeps its parse between frames. bodyScroll and
-	// replyScroll keep where each pane stands while the other scrolls.
-	body      markdown.Options
-	repliesMD map[int]*markdown.Options
+	// reply id, so each keeps its parse between frames. bodyPictures is the
+	// body's scanned picture links, kept from the previous frames.
+	body         markdown.Options
+	bodyPictures []pictureLink
+	repliesMD    map[int]*markdown.Options
 
 	// lightbox is the picture shown over the window, or nil when none is.
 	lightbox *lightbox
@@ -113,14 +140,32 @@ type TopicWindow struct {
 
 	// replyDraft is the text the composer edits, on the UI thread.
 	replyDraft string
+	// replyEmojiOpen shows the composer's emoji panel, whose replyEmojiTab
+	// picks Unicode emoji or the picture emojis. pendingEmoji is the text a
+	// click queued for the next build to insert at the caret, where the
+	// text area's Element is valid again.
+	replyEmojiOpen bool
+	replyEmojiTab  int
+	pendingEmoji   string
+	// focusReplyDraft gives the text area the focus on the next build, after
+	// an emoji click or after the panel closes.
+	focusReplyDraft bool
 	// replySending, replyNotice, replyNoticeOK and replySent are the
 	// composer's state, which mu guards while the post runs; pendingTopic is
-	// a reloaded topic waiting for the UI thread to take it.
-	replySending  bool
-	replyNotice   string
-	replyNoticeOK bool
-	replySent     bool
-	pendingTopic  *api.TopicInfo
+	// a topic loaded in the background waiting for the UI thread to take it,
+	// with pendingTopicErr carrying a failed load.
+	replySending    bool
+	replyNotice     string
+	replyNoticeOK   bool
+	replySent       bool
+	pendingTopic    *api.TopicInfo
+	pendingTopicErr error
+
+	// invalidateMu and invalidateTimer coalesce redraws requested by picture
+	// downloads, so a screenful of avatars does not redraw once per avatar.
+	invalidateMu    sync.Mutex
+	invalidateTimer *time.Timer
+	closed          bool
 
 	// splitPercent is the topic pane's share of the width, which the divider
 	// moves; splitSaved throttles saving it while the user drags.
@@ -133,31 +178,78 @@ type TopicWindow struct {
 }
 
 func (t *TopicWindow) invalidate() {
-	if t.win != nil {
+	t.invalidateMu.Lock()
+	closed := t.closed
+	t.invalidateMu.Unlock()
+	if !closed && t.win != nil {
 		t.win.Invalidate()
 	}
+}
+
+// invalidateSoon asks for a redraw at most every 75ms. Picture downloads
+// finish one by one, and a full redraw of a long reply list per avatar would
+// make the window compete with its own loading.
+func (t *TopicWindow) invalidateSoon() {
+	t.invalidateMu.Lock()
+	if t.closed || t.invalidateTimer != nil {
+		t.invalidateMu.Unlock()
+		return
+	}
+	t.invalidateTimer = time.AfterFunc(75*time.Millisecond, func() {
+		t.invalidateMu.Lock()
+		t.invalidateTimer = nil
+		closed := t.closed
+		t.invalidateMu.Unlock()
+		if !closed {
+			t.invalidate()
+		}
+	})
+	t.invalidateMu.Unlock()
+}
+
+// stopInvalidate cancels a pending coalesced redraw when the window closes.
+func (t *TopicWindow) stopInvalidate() {
+	t.invalidateMu.Lock()
+	t.closed = true
+	if t.invalidateTimer != nil {
+		t.invalidateTimer.Stop()
+		t.invalidateTimer = nil
+	}
+	t.invalidateMu.Unlock()
 }
 
 // invalidateTopicWindow redraws the open topic window, if any, so its
 // subscription panel shows the state the poll just changed.
 func invalidateTopicWindow() {
-	if topicWindow != nil {
-		topicWindow.Invalidate()
+	topicWindowMu.Lock()
+	win := topicWindow
+	topicWindowMu.Unlock()
+	if win != nil {
+		win.Invalidate()
 	}
 }
 
 func (t *TopicWindow) Draw(c *ui.Context) {
 	useAppTheme(c)
 	t.load()
-	if pending := t.takePendingTopic(); pending != nil {
-		t.topic = pending
+	if pending, pendingErr := t.takePendingTopic(); pending != nil || pendingErr != nil {
+		if pending != nil {
+			t.setTopic(pending)
+		}
+		if pendingErr != nil {
+			t.err = pendingErr
+		}
 	}
 	t.mu.Lock()
-	if t.replySent {
-		t.replyDraft = ""
-		t.replySent = false
-	}
+	sent := t.replySent
+	t.replySent = false
 	t.mu.Unlock()
+	if sent {
+		t.replyDraft = ""
+		t.pendingEmoji = ""
+		t.replyEmojiOpen = false
+		t.replyEmojiTab = 0
+	}
 
 	th := c.Theme()
 	ui.Column(c).Fill().Background(th.Surface).Children(func() {
@@ -167,8 +259,11 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 
 		switch {
 		case t.err != nil:
-			ui.Text(c, "加载主题失败："+t.err.Error()).
-				FontSize(13).TextColor(th.TextMuted).Padding(24)
+			ui.Column(c).Padding(24).Gap(12).Children(func() {
+				ui.Text(c, "加载主题失败："+t.err.Error()).
+					FontSize(13).TextColor(th.TextMuted)
+				ui.PrimaryButton(c, "重试").OnClick(t.retryLoad)
+			})
 		case t.topic == nil:
 			ui.Text(c, "正在加载主题…").
 				FontSize(13).TextColor(th.TextMuted).Padding(24)
@@ -195,7 +290,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 										Children(func() {
 											ui.Column(c).FillWidth().
 												Children(func() {
-													t.replyContent(c, t.topic.Content, &t.body)
+													t.replyContent(c, t.topic.Content, t.bodyPictures, &t.body)
 												})
 										})
 
@@ -236,6 +331,10 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 			})
 		}
 	})
+
+	if t.topic != nil {
+		t.maybeLoadMoreReplies()
+	}
 
 	t.pictureOverlay(c)
 }
@@ -402,69 +501,203 @@ func (t *TopicWindow) splitHandle(c *ui.Context) {
 	})
 }
 
-// takePendingTopic hands the topic a background reload made to the UI
-// thread, which owns t.topic.
-func (t *TopicWindow) takePendingTopic() *api.TopicInfo {
+// takePendingTopic hands the topic a background load made to the UI thread,
+// which owns t.topic, and its failure if the load found none.
+func (t *TopicWindow) takePendingTopic() (*api.TopicInfo, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pending := t.pendingTopic
-	t.pendingTopic = nil
-	return pending
+	pending, pendingErr := t.pendingTopic, t.pendingTopicErr
+	t.pendingTopic, t.pendingTopicErr = nil, nil
+	return pending, pendingErr
 }
 
-// load fetches the topic and its first page of replies; the pages after are
-// read in the background so the window shows what it has meanwhile.
+// setTopic shows a topic the background load or the cache produced.
+func (t *TopicWindow) setTopic(topic *api.TopicInfo) {
+	t.topic = topic
+	t.err = nil
+	t.bodyPictures = pictureLinks(topic.Content)
+}
+
+// retryLoad drops the failed topic state, so the next frame starts the
+// first-page load again.
+func (t *TopicWindow) retryLoad() {
+	t.err = nil
+	t.loaded = false
+	t.mu.Lock()
+	t.replyErr = ""
+	t.mu.Unlock()
+	t.invalidate()
+}
+
+// load shows a cached first screen at once when one is fresh, and fetches
+// the topic and its first page in the background otherwise. Draw never
+// waits for the network, so the window and its title appear immediately.
 func (t *TopicWindow) load() {
 	if t.loaded {
 		return
 	}
 	t.loaded = true
 
-	topic, err := api.NewTopic(t.client).Get(t.topicID)
-	if err != nil {
-		t.err = err
-		return
-	}
-	t.topic = topic
+	if snap, ok := loadTopicSnapshot(t.topicID); ok {
+		t.setTopic(snap.topic)
+		t.mu.Lock()
+		t.replies = append([]api.ReplyInfo(nil), snap.replies...)
+		t.replyIDs = make(map[int]struct{}, len(t.replies))
+		for _, r := range t.replies {
+			t.replyIDs[r.ID] = struct{}{}
+		}
+		t.page = 1
+		t.pages = snap.pages
+		t.loading = false
+		t.replyErr = ""
+		t.replyRev++
+		t.mu.Unlock()
 
-	replies, pagination, err := api.NewTopic(t.client).Replies(t.topicID, 1)
-	if err != nil {
-		t.err = err
+		// Past the fresh window the snapshot is shown at once and refreshed
+		// behind it; a younger one avoids the request entirely.
+		if time.Since(snap.fetched) >= topicSnapshotFresh {
+			go t.fetchInitial(true)
+		}
 		return
 	}
 
 	t.mu.Lock()
-	t.replies = replies
-	t.replyIDs = make(map[int]struct{}, len(replies))
-	for _, r := range replies {
-		t.replyIDs[r.ID] = struct{}{}
-	}
-	t.loading = pagination.Pages > 1
+	t.loading = true
 	t.mu.Unlock()
-
-	if pagination.Pages > 1 {
-		go t.loadRemaining(pagination.Pages)
-	}
+	go t.fetchInitial(false)
 }
 
-// loadRemaining reads pages 2 to last, appending each as it arrives. A
-// reply posted while the pages are being read shifts what a later page
-// holds, so an id already loaded is dropped rather than drawn twice.
-func (t *TopicWindow) loadRemaining(pages int) {
-	defer func() {
+// fetchInitial reads the topic and its first reply page together, so the
+// window waits for the slower of the two instead of both in turn. The topic
+// is handed to the UI thread; the replies are stored under mu.
+func (t *TopicWindow) fetchInitial(fromCache bool) {
+	t.mu.Lock()
+	gen := t.generation
+	t.mu.Unlock()
+
+	var (
+		topic      *api.TopicInfo
+		replies    []api.ReplyInfo
+		pagination api.Pagination
+		topicErr   error
+		repliesErr error
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		topic, topicErr = api.NewTopic(t.client).Get(t.topicID)
+		if topicErr != nil {
+			return
+		}
+		// The body often answers before the replies do; hand it over now so
+		// the window shows it while the first page still loads.
 		t.mu.Lock()
-		t.loading = false
+		if gen == t.generation {
+			t.pendingTopic = topic
+		}
 		t.mu.Unlock()
 		t.invalidate()
 	}()
+	go func() {
+		defer wg.Done()
+		replies, pagination, repliesErr = api.NewTopic(t.client).Replies(t.topicID, 1)
+	}()
+	wg.Wait()
 
-	for page := 2; page <= pages; page++ {
-		replies, _, err := api.NewTopic(t.client).Replies(t.topicID, page)
-		if err != nil {
-			return
+	t.mu.Lock()
+	if gen != t.generation {
+		// A post reloaded the replies while this read ran, and its own
+		// fetch is newer; this result would put the old copy back.
+		t.mu.Unlock()
+		return
+	}
+
+	if topicErr != nil {
+		if !fromCache {
+			t.pendingTopicErr = topicErr
 		}
+	} else {
+		t.pendingTopic = topic
+	}
 
-		t.mu.Lock()
+	if repliesErr != nil {
+		if !fromCache {
+			t.loading = false
+			t.replyErr = repliesErr.Error()
+		}
+		t.mu.Unlock()
+		t.invalidate()
+		return
+	}
+
+	if t.page <= 1 {
+		t.replies = replies
+		t.replyIDs = make(map[int]struct{}, len(replies))
+		for _, r := range replies {
+			t.replyIDs[r.ID] = struct{}{}
+		}
+		t.page = 1
+		t.pages = pagination.Pages
+		t.loading = false
+		t.replyErr = ""
+		t.replyRev++
+	} else {
+		// The reader already asked for later pages; keep them and only
+		// move the total, so the refresh cannot drop loaded replies.
+		t.pages = pagination.Pages
+	}
+
+	// Store while the generation still matches: a post's reload could
+	// otherwise store a newer snapshot between the check and this write,
+	// and this older read would put the old replies back.
+	if topicErr == nil && repliesErr == nil {
+		storeTopicSnapshot(t.topicID, topic, replies, pagination.Pages)
+	}
+	t.mu.Unlock()
+	t.invalidate()
+}
+
+// loadReplyPage reads one page and appends it, or replaces the list when it
+// is the first page after a failed load. A reply posted while a later page
+// is being read shifts what that page holds, so an id already loaded is
+// dropped rather than drawn twice.
+func (t *TopicWindow) loadReplyPage(page int) {
+	t.mu.Lock()
+	gen := t.generation
+	t.mu.Unlock()
+
+	replies, pagination, err := api.NewTopic(t.client).Replies(t.topicID, page)
+
+	t.mu.Lock()
+	if gen != t.generation {
+		// A post has reloaded the replies; that reload owns loading now.
+		t.mu.Unlock()
+		return
+	}
+
+	t.loading = false
+	if err != nil {
+		t.replyErr = err.Error()
+		t.mu.Unlock()
+		t.invalidate()
+		return
+	}
+
+	t.replyErr = ""
+	if page == 1 {
+		t.replies = replies
+		t.replyIDs = make(map[int]struct{}, len(replies))
+		for _, r := range replies {
+			t.replyIDs[r.ID] = struct{}{}
+		}
+		t.page = 1
+		t.pages = pagination.Pages
+	} else {
+		if t.replyIDs == nil {
+			t.replyIDs = map[int]struct{}{}
+		}
 		for _, r := range replies {
 			if _, ok := t.replyIDs[r.ID]; ok {
 				continue
@@ -472,9 +705,69 @@ func (t *TopicWindow) loadRemaining(pages int) {
 			t.replyIDs[r.ID] = struct{}{}
 			t.replies = append(t.replies, r)
 		}
-		t.mu.Unlock()
-		t.invalidate()
+		t.page = page
+		t.pages = pagination.Pages
 	}
+	t.replyRev++
+	t.mu.Unlock()
+	t.invalidate()
+}
+
+// maybeLoadMoreReplies asks for the next page once the reader has reached
+// the end of what is loaded. It keeps one page in flight at a time.
+func (t *TopicWindow) maybeLoadMoreReplies() {
+	t.mu.Lock()
+	loading, errText := t.loading, t.replyErr
+	page, pages := t.page, t.pages
+	t.mu.Unlock()
+
+	if loading || errText != "" || page <= 0 || page >= pages {
+		return
+	}
+	// MaxY is 0 before the first layout, or when the page is shorter than
+	// the pane; either way the next page is what the reader needs.
+	if t.replyScroll.MaxY > 0 && t.replyScroll.Y < t.replyScroll.MaxY-120 {
+		return
+	}
+
+	t.mu.Lock()
+	if t.loading || t.replyErr != "" || t.page <= 0 || t.page >= t.pages {
+		t.mu.Unlock()
+		return
+	}
+	t.loading = true
+	next := t.page + 1
+	t.mu.Unlock()
+
+	t.invalidate()
+	go t.loadReplyPage(next)
+}
+
+// retryReplies asks the page that failed again, or the first page when the
+// initial reply read is what failed. A refresh of the page already loaded,
+// which a post runs, is asked again too, so its error can clear.
+func (t *TopicWindow) retryReplies() {
+	t.mu.Lock()
+	if t.loading {
+		t.mu.Unlock()
+		return
+	}
+
+	page := t.page + 1
+	switch {
+	case t.page == 0:
+		page = 1
+	case t.page >= t.pages:
+		// Every page is loaded: the failed read was a refresh of the last
+		// one, so retry that page rather than a page past the end.
+		page = t.page
+	}
+	t.replyErr = ""
+	t.loading = true
+	t.mu.Unlock()
+
+	t.invalidate()
+	go t.loadReplyPage(page)
 }
 
 // header shows the topic's title and who wrote it; where the topic lives is
@@ -496,7 +789,7 @@ func (t *TopicWindow) header(c *ui.Context) {
 		ui.Text(c, topic.Title).FontSize(24).FontWeight(700).TextColor(th.Text).MaxLines(3)
 
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Avatar(c, author, avatarBitmap(t.proxy, avatarURL, t.invalidate)).Size(36, 36)
+			ui.Avatar(c, author, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(36, 36)
 
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -564,13 +857,25 @@ func (t *TopicWindow) replyComposer(c *ui.Context) {
 			}
 
 			ui.Text(c, "回复主题").FontSize(11).TextColor(th.TextMuted)
-			ui.TextArea(c, &t.replyDraft).
+			area := ui.TextArea(c, &t.replyDraft).
 				FontSize(12).
 				Height(64).
 				Padding(6, 8).
 				Placeholder("写下你的回复…").
 				Label("回复内容")
-			ui.Text(c, "评论不支持 Markdown；换行、链接、@ 和图片链接会正常显示。").
+			// An emoji click runs between frames, where the text area's
+			// Element is no longer valid, so it waits for this build.
+			t.insertPendingEmoji(area)
+			if t.focusReplyDraft {
+				area.Focus(ui.FocusOptions{PreventScroll: true})
+				t.focusReplyDraft = false
+			}
+
+			if t.replyEmojiOpen {
+				t.replyEmojiPanel(c)
+			}
+
+			ui.Text(c, "支持 Markdown、Emoji 与图片表情；也可按 Win + . 输入系统表情。").
 				FontSize(10).TextColor(th.TextMuted)
 
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -585,7 +890,24 @@ func (t *TopicWindow) replyComposer(c *ui.Context) {
 					ui.Spacer(c)
 				}
 
-				label := "发表评论"
+				label := "表情"
+				if t.replyEmojiOpen {
+					label = "收起表情"
+				}
+				ui.ButtonBase(c).Label(label).
+					Padding(4, 10).Radius(6).
+					Background(th.Background).
+					Border(1, th.Border.Alpha(0.4)).
+					Children(func() {
+						ui.Text(c, label).FontSize(11).TextColor(th.Text)
+					}).
+					OnClick(func() {
+						t.replyEmojiOpen = !t.replyEmojiOpen
+						t.focusReplyDraft = true
+						t.invalidate()
+					})
+
+				label = "发表评论"
 				if sending {
 					label = "发送中…"
 				}
@@ -600,6 +922,93 @@ func (t *TopicWindow) replyComposer(c *ui.Context) {
 					})
 			})
 		})
+}
+
+// insertPendingEmoji puts a clicked emoji in at the text area's caret, as an
+// undoable edit, and gives the area the focus back. It runs while the
+// composer builds, where the area's Element is valid.
+func (t *TopicWindow) insertPendingEmoji(area ui.Element) {
+	if t.pendingEmoji == "" {
+		return
+	}
+	start, end := area.TextSelection()
+	area.ReplaceText(start, end, t.pendingEmoji)
+	t.pendingEmoji = ""
+	t.focusReplyDraft = true
+}
+
+// replyEmojiPanel draws the composer's emoji picker. Unicode emoji need no
+// picture host: V2EX stores them as text and shows them as they are. The
+// picture emojis use Imgur, one of the hosts V2EX embeds bare links from.
+func (t *TopicWindow) replyEmojiPanel(c *ui.Context) {
+	th := c.Theme()
+	ui.Column(c).FillWidth().Padding(8).Radius(8).
+		Background(th.Background).
+		Border(1, th.Border.Alpha(0.3)).
+		Gap(8).
+		Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Segmented(c, &t.replyEmojiTab, "Emoji", "图片表情").
+					Label("表情类型")
+				ui.Spacer(c)
+				hint := "点击插入到光标处"
+				if t.replyEmojiTab == 1 {
+					hint = "插入 Imgur 图片链接，V2EX 会自动展开"
+				}
+				ui.Text(c, hint).FontSize(10).TextColor(th.TextMuted)
+			})
+
+			if t.replyEmojiTab == 1 {
+				ui.Scroll(c).FillWidth().Height(108).Children(func() {
+					ui.Row(c).FillWidth().Wrap().Gap(2).Children(func() {
+						for _, emoji := range replyPictureEmojis {
+							emoji := emoji
+							t.replyPictureEmojiButton(c, emoji)
+						}
+					})
+				})
+				return
+			}
+
+			ui.Row(c).FillWidth().Wrap().Gap(2).Children(func() {
+				for _, emoji := range replyEmojis {
+					emoji := emoji
+					button := ui.ButtonBase(c).Label("插入表情 "+emoji).
+						Size(30, 30).Radius(6)
+					if button.Hovered() {
+						button.Background(th.Surface)
+					}
+					button.Children(func() {
+						ui.Text(c, emoji).FontSize(17)
+					}).OnClick(func() {
+						t.pendingEmoji = emoji
+						t.invalidate()
+					})
+				}
+			})
+		})
+}
+
+// replyPictureEmojiButton draws one picture emoji, its sharper preview once
+// it loads and its name until then.
+func (t *TopicWindow) replyPictureEmojiButton(c *ui.Context, emoji pictureEmoji) {
+	th := c.Theme()
+	img := avatarImage(t.proxy, emoji.preview, t.invalidateSoon)
+	button := ui.ButtonBase(c).Label("插入图片表情 "+emoji.name).
+		Size(34, 34).Radius(6)
+	if button.Hovered() {
+		button.Background(th.Surface)
+	}
+	button.Children(func() {
+		if img == nil {
+			ui.Text(c, emoji.name).FontSize(9).TextColor(th.TextMuted)
+			return
+		}
+		ui.Image(c, img).Height(26).Radius(4)
+	}).OnClick(func() {
+		t.pendingEmoji = replyPictureEmojiText(emoji.url)
+		t.invalidate()
+	})
 }
 
 // submitReply posts the draft through the web session and reloads the
@@ -674,28 +1083,80 @@ func (t *TopicWindow) setReplyNotice(msg string, ok bool) {
 // reloadReplies rereads the topic and its replies after a post, so the new
 // one shows and the count moves.
 func (t *TopicWindow) reloadReplies() {
+	t.mu.Lock()
+	t.generation++
+	gen := t.generation
+	t.mu.Unlock()
+
 	topic, err := api.NewTopic(t.client).Get(t.topicID)
 	if err != nil {
+		t.failReload(gen, err)
 		return
 	}
 	replies, pagination, err := api.NewTopic(t.client).Replies(t.topicID, 1)
 	if err != nil {
+		t.failReload(gen, err)
 		return
 	}
 
 	t.mu.Lock()
-	t.pendingTopic = topic
-	t.replies = replies
-	t.replyIDs = make(map[int]struct{}, len(replies))
-	for _, r := range replies {
-		t.replyIDs[r.ID] = struct{}{}
+	if gen != t.generation {
+		t.mu.Unlock()
+		return
 	}
-	t.loading = pagination.Pages > 1
+	t.pendingTopic = topic
+	t.replyErr = ""
+
+	// Keep the pages already read: the new reply is at the end, so a
+	// reader who had loaded them all only needs the last page again. A
+	// burst that filled more than one new page is left to scrolling, as
+	// jumping to its end would number the floors past the pages between.
+	oldPages := t.pages
+	caughtUp := t.page > 0 && t.page >= oldPages
+	reset := t.page <= 0 || len(t.replies) == 0 || pagination.Pages < t.page
+	lastPage := 0
+	switch {
+	case reset:
+		t.replies = replies
+		t.replyIDs = make(map[int]struct{}, len(replies))
+		for _, r := range replies {
+			t.replyIDs[r.ID] = struct{}{}
+		}
+		t.page = 1
+		t.pages = pagination.Pages
+		t.loading = false
+		t.replyRev++
+	case caughtUp && pagination.Pages > 0 && pagination.Pages <= oldPages+1:
+		t.pages = pagination.Pages
+		t.loading = true
+		lastPage = pagination.Pages
+	default:
+		t.pages = pagination.Pages
+		t.loading = false
+	}
+	// Store under the same lock as the generation check, so a newer reload
+	// cannot replace this snapshot in between.
+	storeTopicSnapshot(t.topicID, topic, replies, pagination.Pages)
 	t.mu.Unlock()
 
-	if pagination.Pages > 1 {
-		go t.loadRemaining(pagination.Pages)
+	t.invalidate()
+	if lastPage > 0 {
+		go t.loadReplyPage(lastPage)
 	}
+}
+
+// failReload clears the loading state when the refresh after a post cannot
+// read the replies, so the panel reports the error instead of spinning. A
+// newer refresh has taken over when gen is stale; its state stays.
+func (t *TopicWindow) failReload(gen int, err error) {
+	t.mu.Lock()
+	if gen != t.generation {
+		t.mu.Unlock()
+		return
+	}
+	t.loading = false
+	t.replyErr = err.Error()
+	t.mu.Unlock()
 	t.invalidate()
 }
 
@@ -708,16 +1169,38 @@ func (t *TopicWindow) repliesHeader(c *ui.Context) {
 	t.mu.Lock()
 	loaded := len(t.replies)
 	loading := t.loading
+	replyErr := t.replyErr
+	page, pages := t.page, t.pages
 	t.mu.Unlock()
 
+	total := t.topic.Replies
+	if total < loaded {
+		total = loaded
+	}
+
 	ui.Column(c).FillWidth().Padding(0, 16, 10, 0).Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("全部回复（%d）", t.topic.Replies)).
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, fmt.Sprintf("全部回复（%d）", total)).
 				FontSize(14).FontWeight(600).TextColor(th.Text).Grow(1)
-			if loading {
-				ui.Text(c, fmt.Sprintf("加载中 %d/%d", loaded, t.topic.Replies)).
+
+			switch {
+			case loading:
+				label := "加载中…"
+				if total > 0 {
+					label = fmt.Sprintf("加载中 %d/%d", loaded, total)
+				}
+				ui.Text(c, label).FontSize(11).TextColor(th.TextMuted)
+			case replyErr != "":
+				label := "加载更多失败"
+				if loaded == 0 {
+					label = "加载回复失败"
+				}
+				ui.Text(c, label).FontSize(11).TextColor(th.Warning)
+				t.retryRepliesButton(c)
+			case page > 0 && page < pages:
+				ui.Text(c, fmt.Sprintf("已加载 %d 条 · 滚动加载更多", loaded)).
 					FontSize(11).TextColor(th.TextMuted)
-			} else {
+			default:
 				ui.Text(c, fmt.Sprintf("已加载 %d 条", loaded)).
 					FontSize(11).TextColor(th.TextMuted)
 			}
@@ -727,22 +1210,57 @@ func (t *TopicWindow) repliesHeader(c *ui.Context) {
 	})
 }
 
+// retryRepliesButton draws the small control that asks a failed page again.
+func (t *TopicWindow) retryRepliesButton(c *ui.Context) {
+	th := c.Theme()
+	ui.ButtonBase(c).Label("重试").Padding(2, 8).Radius(4).
+		Background(th.Accent.Alpha(0.12)).
+		Children(func() {
+			ui.Text(c, "重试").FontSize(10).TextColor(th.Accent)
+		}).
+		OnClick(t.retryReplies)
+}
+
 // repliesList draws the replies as a continuous thread instead of a stack of
 // cards, so the list reads like the post streams of Discourse and Flarum.
 func (t *TopicWindow) repliesList(c *ui.Context) {
 	th := c.Theme()
 
 	t.mu.Lock()
-	replies := append([]api.ReplyInfo(nil), t.replies...)
+	count := len(t.replies)
+	rev := t.replyRev
+	loading := t.loading
+	replyErr := t.replyErr
+	rebuild := t.threadRev != rev || len(t.thread) != count
+	var replies []api.ReplyInfo
+	if rebuild {
+		replies = append([]api.ReplyInfo(nil), t.replies...)
+	}
 	t.mu.Unlock()
 
-	if len(replies) == 0 {
-		ui.Text(c, "还没有回复。").FontSize(12).TextColor(th.TextMuted)
+	if count == 0 {
+		switch {
+		case replyErr != "":
+			ui.Column(c).Gap(8).Children(func() {
+				ui.Text(c, "加载回复失败："+replyErr).
+					FontSize(12).TextColor(th.Warning)
+				t.retryRepliesButton(c)
+			})
+		case loading:
+			ui.Text(c, "正在加载回复…").FontSize(12).TextColor(th.TextMuted)
+		default:
+			ui.Text(c, "还没有回复。").FontSize(12).TextColor(th.TextMuted)
+		}
 		return
 	}
 
+	if rebuild {
+		t.thread = threadReplies(replies)
+		t.threadRev = rev
+	}
+	nodes := t.thread
+
 	ui.Column(c).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-		nodes := threadReplies(replies)
 		roots := 0
 		for i := range nodes {
 			if nodes[i].parent >= 0 {
@@ -796,6 +1314,7 @@ func (t *TopicWindow) replyThread(c *ui.Context, nodes []replyNode, index, depth
 type replyNode struct {
 	reply    api.ReplyInfo
 	content  string
+	pictures []pictureLink
 	floor    int
 	replyTo  string
 	replyFor int
@@ -851,6 +1370,7 @@ func threadReplies(replies []api.ReplyInfo) []replyNode {
 				node.parent = target
 			}
 		}
+		node.pictures = pictureLinks(node.content)
 
 		index := len(nodes)
 		nodes = append(nodes, node)
@@ -940,7 +1460,7 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 
 	row.Children(func() {
 		ui.Avatar(c, author,
-			avatarBitmap(t.proxy, avatarURL, t.invalidate)).Size(26, 26)
+			avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(26, 26)
 
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -961,7 +1481,7 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 					FontSize(10).TextColor(th.TextMuted)
 			})
 
-			t.replyContent(c, node.content, md)
+			t.replyContent(c, node.content, node.pictures, md)
 		})
 	})
 }
@@ -1040,11 +1560,11 @@ func squarePicture(img ui.ImageSource) bool {
 // links to: a bare picture address shows its picture below the text once it
 // loads. While it loads, or when it is not a picture after all, the address
 // stays in the text as written.
-func (t *TopicWindow) replyContent(c *ui.Context, content string, md *markdown.Options) {
+func (t *TopicWindow) replyContent(c *ui.Context, content string, links []pictureLink, md *markdown.Options) {
 	drawn := false
 	start := 0
-	for _, link := range pictureLinks(content) {
-		img := avatarImage(t.proxy, link.url, t.invalidate)
+	for _, link := range links {
+		img := avatarImage(t.proxy, link.url, t.invalidateSoon)
 		if img == nil {
 			continue
 		}

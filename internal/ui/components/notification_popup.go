@@ -31,16 +31,21 @@ var subscriptionPopup struct {
 // its body opens the topic, its cross and 去除通知 put it away, and it goes
 // on its own after a while.
 func showSubscriptionPopup(v *View, changes []subscriptionChange) {
-	if len(changes) == 0 {
+	if len(changes) == 0 || subscriptionListActive() {
 		return
 	}
 	closeSubscriptionPopup()
+
+	popupX, popupY := bottomRightPosition(mygo.Screen.PrimaryDisplay(),
+		subscriptionPopupWidth, subscriptionPopupHeight)
 
 	var win *mygo.Window
 	win = mygo.NewWindow(mygo.WindowOptions{
 		Title:           "V2EX 订阅提醒",
 		Width:           subscriptionPopupWidth,
 		Height:          subscriptionPopupHeight,
+		X:               popupX,
+		Y:               popupY,
 		Frameless:       true,
 		CornerRadius:    12,
 		AlwaysOnTop:     true,
@@ -127,11 +132,6 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 		subscriptionPopup.Unlock()
 	})
 
-	d := mygo.Screen.PrimaryDisplay()
-	win.SetPosition(
-		d.WorkArea.X+d.WorkArea.Width-subscriptionPopupWidth-16,
-		d.WorkArea.Y+d.WorkArea.Height-subscriptionPopupHeight-16,
-	)
 	win.ShowInactive()
 
 	time.AfterFunc(subscriptionPopupLife, func() {

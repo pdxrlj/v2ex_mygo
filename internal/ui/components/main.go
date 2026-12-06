@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"mygo_demo/internal/api"
 	"mygo_demo/internal/database"
@@ -51,6 +52,13 @@ type View struct {
 	FavoritesRepo *repo.Favorites
 	SettingsRepo  *repo.Settings
 
+	// favoriteMu guards favoriteNodes, the favorite names read from the
+	// repository once per change. The node list asks for them every frame,
+	// so a query per frame would be wasted work.
+	favoriteMu    sync.Mutex
+	favoriteNodes map[string]bool
+	favoritesRead bool
+
 	// SubscriptionsRepo holds the topics followed for new replies.
 	SubscriptionsRepo *repo.Subscriptions
 
@@ -64,10 +72,21 @@ type View struct {
 
 	Profile *api.Profile
 
-	// User is the token owner's profile, fetched once; userLoaded marks that
-	// the fetch ran, whether it succeeded or not.
-	User       *api.ProfileResult
-	userLoaded bool
+	// User is the token owner's profile, filled by a background fetch so the
+	// first frame does not wait for the network. userMu guards it and the
+	// fetch state; userEpoch drops a result that arrives after the token
+	// changed.
+	userMu      sync.Mutex
+	User        *api.ProfileResult
+	userLoading bool
+	userLoaded  bool
+	userErr     string
+	userEpoch   int
+
+	// invalidateMu guards invalidateTimer, which coalesces the redraws that
+	// picture downloads request in bursts.
+	invalidateMu    sync.Mutex
+	invalidateTimer *time.Timer
 
 	// NotifPollEnabled is the value the settings panel's switch edits; the
 	// applied schedule the poll reads is below.
@@ -136,11 +155,15 @@ type View struct {
 	// notifOnce starts the poll on the first frame, and not again after.
 	notifOnce sync.Once
 
-	// allNodes caches the whole node listing, which backs the node list,
-	// its search and the "全部" count; allNodesLoaded marks that the fetch
-	// ran.
-	allNodes       []api.AllNodeInfo
-	allNodesLoaded bool
+	// allNodes caches the whole node listing, which backs the node list, its
+	// search and the "全部" count. The fetch runs in the background so a
+	// cold start draws the window before the listing arrives; nodesMu
+	// guards the slice and its flags.
+	nodesMu       sync.Mutex
+	allNodes      []api.AllNodeInfo
+	nodesFetching bool
+	nodesLoaded   bool
+	nodesErr      string
 }
 
 // nodeTopicList is one node's topic list and how much of it has loaded.
@@ -264,6 +287,24 @@ func (v *View) invalidate() {
 	}
 }
 
+// invalidateSoon asks for a redraw at most every 75ms. Picture downloads
+// finish in bursts, and redrawing once per picture would waste frames while
+// the user is not interacting.
+func (v *View) invalidateSoon() {
+	v.invalidateMu.Lock()
+	if v.invalidateTimer != nil {
+		v.invalidateMu.Unlock()
+		return
+	}
+	v.invalidateTimer = time.AfterFunc(75*time.Millisecond, func() {
+		v.invalidateMu.Lock()
+		v.invalidateTimer = nil
+		v.invalidateMu.Unlock()
+		v.invalidate()
+	})
+	v.invalidateMu.Unlock()
+}
+
 func (v *View) navTitle() string {
 	switch v.Nav {
 	case "nodes":
@@ -307,42 +348,114 @@ func (v *View) selectedNode() api.AllNodeInfo {
 		}
 	}
 
-	if ok, err := v.FavoritesRepo.IsFavorite(selected.Name); err == nil {
-		selected.IsFavorite = ok
-	}
+	selected.IsFavorite = v.isFavorite(selected.Name)
 	return selected
 }
 
-// favoritesCount returns how many nodes the user has favorited. The table
-// is local and small, so the query per frame is cheap.
+// favoritesCount returns how many nodes the user has favorited.
 func (v *View) favoritesCount() int {
-	favorites, err := v.FavoritesRepo.Favorites()
-	if err != nil {
-		return 0
-	}
-	return len(favorites)
+	return len(v.favoriteNodeNames())
 }
 
-// everyNode returns the whole node listing, fetched once and kept in hot
-// order. It backs the search, which must cover nodes no page has loaded
-// yet, and the "全部" count. The listing is cached by the API client, so
-// the fetch is one request at most.
-func (v *View) everyNode() []api.AllNodeInfo {
-	if !v.allNodesLoaded {
-		v.allNodesLoaded = true
-		nodes, err := api.NewAllNode(v._client).Get()
+// favoriteNodeNames returns the favorite node names, reading them from the
+// repository on the first call and after a change. The returned map is shared
+// and must only be read.
+func (v *View) favoriteNodeNames() map[string]bool {
+	v.favoriteMu.Lock()
+	defer v.favoriteMu.Unlock()
+
+	if !v.favoritesRead {
+		favorites, err := v.FavoritesRepo.Favorites()
 		if err != nil {
 			return nil
 		}
+		v.favoriteNodes = make(map[string]bool, len(favorites))
+		for _, favorite := range favorites {
+			v.favoriteNodes[favorite.NodeName] = true
+		}
+		v.favoritesRead = true
+	}
+	return v.favoriteNodes
+}
+
+// invalidateFavorites drops the cached favorite names, so the next frame reads
+// the table again after a favorite changed.
+func (v *View) invalidateFavorites() {
+	v.favoriteMu.Lock()
+	v.favoritesRead = false
+	v.favoriteNodes = nil
+	v.favoriteMu.Unlock()
+}
+
+// isFavorite reports whether name is a favorite node.
+func (v *View) isFavorite(name string) bool {
+	return v.favoriteNodeNames()[name]
+}
+
+// everyNode returns the whole node listing, starting its background fetch on
+// the first call. The listing is empty until the fetch finishes, so the window
+// can draw at once on a cold start; nodesLoading and nodesError tell why it is
+// empty.
+func (v *View) everyNode() []api.AllNodeInfo {
+	v.nodesMu.Lock()
+	defer v.nodesMu.Unlock()
+
+	if !v.nodesLoaded && !v.nodesFetching {
+		v.nodesFetching = true
+		go v.fetchAllNodes()
+	}
+	return v.allNodes
+}
+
+// fetchAllNodes reads the listing off the UI thread and puts it in hot order.
+func (v *View) fetchAllNodes() {
+	nodes, err := api.NewAllNode(v._client).Get()
+	if err == nil {
 		sort.SliceStable(nodes, func(i, j int) bool {
 			if nodes[i].Topics != nodes[j].Topics {
 				return nodes[i].Topics > nodes[j].Topics
 			}
 			return nodes[i].Stars > nodes[j].Stars
 		})
-		v.allNodes = nodes
 	}
-	return v.allNodes
+
+	v.nodesMu.Lock()
+	v.nodesFetching = false
+	v.nodesLoaded = true
+	if err != nil {
+		v.nodesErr = "加载节点列表失败"
+	} else {
+		v.allNodes = nodes
+		v.nodesErr = ""
+	}
+	v.nodesMu.Unlock()
+	v.invalidate()
+}
+
+// nodesLoading reports whether the whole node listing is still on its way.
+func (v *View) nodesLoading() bool {
+	v.nodesMu.Lock()
+	defer v.nodesMu.Unlock()
+	return !v.nodesLoaded
+}
+
+// nodesError returns what went wrong with the node listing, if anything.
+func (v *View) nodesError() string {
+	v.nodesMu.Lock()
+	defer v.nodesMu.Unlock()
+	return v.nodesErr
+}
+
+// retryNodes drops a failed listing and asks for it again.
+func (v *View) retryNodes() {
+	v.nodesMu.Lock()
+	v.nodesLoaded = false
+	v.nodesFetching = false
+	v.allNodes = nil
+	v.nodesErr = ""
+	v.nodesMu.Unlock()
+	v.everyNode()
+	v.invalidate()
 }
 
 // nodeTotal returns how many nodes the whole listing holds.
@@ -350,25 +463,95 @@ func (v *View) nodeTotal() int {
 	return len(v.everyNode())
 }
 
-// loadUser returns the token owner's profile, fetching it on the first
-// call so no frame asks the API again.
+// loadUser returns the token owner's profile, starting its background fetch
+// on the first call. A nil result means the profile is still loading or its
+// fetch failed; userStatus tells the two apart.
 func (v *View) loadUser() *api.ProfileResult {
-	if v.userLoaded {
-		return v.User
-	}
-	v.userLoaded = true
+	v.startUserFetch()
+	v.userMu.Lock()
+	defer v.userMu.Unlock()
+	return v.User
+}
 
-	if v.Profile == nil {
-		v.Profile = api.NewProfile(v._client)
+// userStatus returns the profile with the state of its fetch, so the profile
+// page can show loading and failure differently.
+func (v *View) userStatus() (*api.ProfileResult, bool, string) {
+	v.startUserFetch()
+	v.userMu.Lock()
+	defer v.userMu.Unlock()
+	return v.User, v.userLoading, v.userErr
+}
+
+// startUserFetch fetches the profile once, in the background, so the frame
+// that draws the header does not wait for the network.
+func (v *View) startUserFetch() {
+	v.userMu.Lock()
+	if v.userLoaded || v.userLoading {
+		v.userMu.Unlock()
+		return
+	}
+	v.userLoading = true
+	epoch := v.userEpoch
+	profile := v.Profile
+	v.userMu.Unlock()
+
+	if profile == nil {
+		profile = api.NewProfile(v._client)
+		v.userMu.Lock()
+		v.Profile = profile
+		v.userMu.Unlock()
 	}
 
-	user, err := v.Profile.Get()
-	if err != nil {
-		v.ShowToast("获取用户信息失败")
-		return nil
+	go func() {
+		user, err := profile.Get()
+
+		v.userMu.Lock()
+		if epoch != v.userEpoch {
+			// The token changed while this request ran; drop its result.
+			v.userMu.Unlock()
+			return
+		}
+		v.userLoading = false
+		v.userLoaded = true
+		if err != nil {
+			v.userErr = "获取账号资料失败"
+		} else {
+			v.User = user
+			v.userErr = ""
+		}
+		v.userMu.Unlock()
+
+		if err != nil {
+			v.ShowToast("获取用户信息失败")
+		}
+		v.invalidate()
+	}()
+}
+
+// retryUser drops a failed profile fetch and tries again.
+func (v *View) retryUser() {
+	v.userMu.Lock()
+	if v.userLoading {
+		v.userMu.Unlock()
+		return
 	}
-	v.User = user
-	return user
+	v.userLoaded = false
+	v.userErr = ""
+	v.userMu.Unlock()
+	v.startUserFetch()
+	v.invalidate()
+}
+
+// resetUser drops the cached profile and starts a fetch for the new token.
+func (v *View) resetUser() {
+	v.userMu.Lock()
+	v.User = nil
+	v.userLoaded = false
+	v.userLoading = false
+	v.userErr = ""
+	v.userEpoch++
+	v.userMu.Unlock()
+	v.startUserFetch()
 }
 
 // nodeTopicList returns the cached list for nodeName, fetching its first

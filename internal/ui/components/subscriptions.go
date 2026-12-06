@@ -98,15 +98,22 @@ func (v *View) checkSubscriptions() {
 
 	topics := api.NewTopic(v._client)
 	var changes []subscriptionChange
+	checked := false
 	for _, sub := range subs {
 		topic, err := topics.Get(sub.TopicID)
 		if err != nil {
-			_ = v.SubscriptionsRepo.MarkChecked(sub.TopicID)
+			if err := v.SubscriptionsRepo.MarkChecked(sub.TopicID); err == nil {
+				checked = true
+			}
 			continue
 		}
 		newReplies, err := v.SubscriptionsRepo.ApplyCheck(
 			sub.TopicID, topic.Title, topic.Replies, topic.LastReplyBy)
-		if err == nil && newReplies > 0 {
+		if err != nil {
+			continue
+		}
+		checked = true
+		if newReplies > 0 {
 			changes = append(changes, subscriptionChange{
 				topicID: sub.TopicID,
 				title:   subscriptionTopicName(sub.TopicID, topic.Title),
@@ -115,8 +122,12 @@ func (v *View) checkSubscriptions() {
 		}
 	}
 
-	if len(changes) > 0 {
+	// The subscribe page shows each topic's last check and reply count, so
+	// refresh it even when the check added no notification.
+	if checked {
 		v.invalidate()
+	}
+	if len(changes) > 0 {
 		invalidateTopicWindow()
 		invalidateSubscriptionWindow()
 		showSubscriptionPopup(v, changes)
@@ -397,7 +408,7 @@ func (v *View) subscriptionPanelRow(c *ui.Context, sub repo.Subscription, interv
 
 				meta := fmt.Sprintf("上次 %d 条回复 · 每 %s 检查",
 					sub.LastReplies, subscriptionIntervalLabel(interval))
-				if !sub.CheckedAt.IsZero() {
+				if sub.CheckedAt.Unix() > 0 {
 					meta += " · 上次检查 " + timeAgo(sub.CheckedAt.Unix())
 				}
 				ui.Text(c, meta).FontSize(11).TextColor(t.TextMuted)

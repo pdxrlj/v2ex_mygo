@@ -50,9 +50,42 @@ func (v *View) Detail(c *ui.Context) {
 			Gap(14).
 			Background(t.Surface).
 			Children(func() {
+				if v.nodesLoading() || v.nodesError() != "" {
+					v.nodePanelPlaceholder(c)
+					return
+				}
 				v.nodeDetail(c, v.selectedNode())
 			})
 	}
+}
+
+// nodePanelPlaceholder fills the detail column while the node listing loads,
+// or after its fetch failed.
+func (v *View) nodePanelPlaceholder(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Grow(1).
+		Padding(16).
+		Radius(12, 12, 0, 0).
+		Background(t.Background).
+		Border(1, t.Border.Alpha(0.4)).
+		Center().
+		Gap(10).
+		Children(func() {
+			if err := v.nodesError(); err != "" {
+				ui.Text(c, err).FontSize(13).TextColor(t.TextMuted)
+				ui.ButtonBase(c).Label("重新加载节点").
+					Padding(5, 12).
+					Radius(6).
+					Border(1, t.Border.Alpha(0.4)).
+					Children(func() {
+						ui.Text(c, "重新加载").FontSize(12).TextColor(t.Text)
+					}).
+					OnClick(func() { v.retryNodes() })
+				return
+			}
+			ui.Spinner(c).Label("正在加载节点")
+			ui.Text(c, "正在加载节点列表…").FontSize(12).TextColor(t.TextMuted)
+		})
 }
 
 // nodeDetail draws the node and its newest topics as one panel: the
@@ -242,6 +275,7 @@ func (v *View) favoriteButton(c *ui.Context, n api.AllNodeInfo) {
 				v.ShowToast("更新收藏失败")
 				return
 			}
+			v.invalidateFavorites()
 			v.invalidate()
 		})
 }
@@ -345,7 +379,7 @@ func (v *View) statChip(c *ui.Context, icon *ui.SVG, label, value string) {
 
 func (v *View) profilePanel(c *ui.Context) {
 	t := c.Theme()
-	user := v.loadUser()
+	user, loading, loadErr := v.userStatus()
 
 	ui.Column(c).FillWidth().
 		Padding(24).
@@ -355,6 +389,19 @@ func (v *View) profilePanel(c *ui.Context) {
 		Gap(16).
 		Children(func() {
 			if user == nil {
+				if !loading && loadErr != "" {
+					ui.Text(c, loadErr+"，请检查 Token 和网络。").FontSize(13).
+						TextColor(t.TextMuted)
+					ui.ButtonBase(c).Label("重新获取账号资料").
+						Padding(5, 12).
+						Radius(6).
+						Border(1, t.Border.Alpha(0.4)).
+						Children(func() {
+							ui.Text(c, "重新获取").FontSize(12).TextColor(t.Text)
+						}).
+						OnClick(func() { v.retryUser() })
+					return
+				}
 				ui.Text(c, "正在获取账号资料…").FontSize(13).TextColor(t.TextMuted)
 				return
 			}
@@ -622,8 +669,7 @@ func (v *View) applyToken() {
 
 	v.TokenInput = token
 	v._client.SetToken(token)
-	v.User = nil
-	v.userLoaded = false
+	v.resetUser()
 	// Another account's reminders are not the previous ones: drop the list,
 	// start unread from scratch and fetch the new account's reminders now.
 	v.notifMu.Lock()

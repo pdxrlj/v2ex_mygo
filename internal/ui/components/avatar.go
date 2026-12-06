@@ -17,28 +17,62 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// maxAvatarCache caps the decoded pictures kept in memory: a long session
-// scrolling nodes and replies must not grow the cache without end. The
-// oldest go first and are downloaded again if a later frame shows them.
-const maxAvatarCache = 240
+const (
+	// maxAvatarCache caps the decoded pictures kept in memory: a long
+	// session scrolling nodes and replies must not grow the cache without
+	// end. The oldest go first and are downloaded again if a later frame
+	// shows them.
+	maxAvatarCache = 240
+	// maxImageDownloads bounds how many pictures download at once. A topic
+	// can show hundreds of avatars and reply pictures, and firing them all
+	// at the proxy would starve the API requests that load the next page.
+	maxImageDownloads = 6
+	// imageRequestTimeout is how long one picture download may take. Large
+	// pictures through a slow proxy can need several seconds, so the limit
+	// is well above an avatar's usual time.
+	imageRequestTimeout = 20 * time.Second
+	// imageDownloadAttempts is how many times a picture is requested before
+	// it is reported as failed. A proxy can drop a TLS handshake once and
+	// answer the next request normally.
+	imageDownloadAttempts = 2
+	// imageRetryBackoff pauses between two attempts at the same picture.
+	imageRetryBackoff = 500 * time.Millisecond
+	// imageFailureTTL is how long a failed picture stays failed in the
+	// cache. After it, a redraw starts a new download, so a transient
+	// failure does not leave the picture broken for the whole session.
+	imageFailureTTL = 30 * time.Second
+)
 
 // imageUserAgent is a browser's user agent. Picture hosts such as imgur
 // answer Go's default one with 429, so the downloads ask as a browser does.
 const imageUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
 	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-// avatars caches node avatars by URL. Decoding happens off the UI thread, so
-// a row draws its fallback icon until the picture is ready; a failed load is
-// cached too, which keeps a broken URL from being retried every frame.
+// cachedPicture is one picture's download: done closes once img and err are
+// set. Entries are shared by avatars, reply pictures and Markdown images, so
+// the same URL is fetched once no matter how many views show it.
+type cachedPicture struct {
+	done     chan struct{}
+	img      ui.ImageSource
+	err      error
+	failedAt time.Time
+}
+
+// avatars caches decoded pictures by URL. Decoding happens off the UI thread,
+// so a row draws its fallback icon until the picture is ready; a failed load
+// is cached too, which keeps a broken URL from being retried every frame.
 var avatars = struct {
 	sync.Mutex
-	images map[string]ui.ImageSource
-	order  []string
-	busy   map[string]bool
+	entries map[string]*cachedPicture
+	order   []string
 	// emoticons names the pictures that look like emojis or stickers, which
 	// a reply shows at the size of its words rather than across the pane.
 	emoticons map[string]bool
-}{images: map[string]ui.ImageSource{}, busy: map[string]bool{}, emoticons: map[string]bool{}}
+}{entries: map[string]*cachedPicture{}, emoticons: map[string]bool{}}
+
+// imageSlots limits concurrent picture downloads. Every fetch goes through
+// it, including Markdown's own loaders.
+var imageSlots = make(chan struct{}, maxImageDownloads)
 
 // avatarClients caches one HTTP client per proxy. Downloads do not reuse the
 // API client: it carries the V2EX bearer token and the CDN is another host.
@@ -66,7 +100,7 @@ func avatarClient(proxy string) *http.Client {
 		}
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
+	client := &http.Client{Timeout: imageRequestTimeout, Transport: transport}
 	avatarClients.byProxy[proxy] = client
 	return client
 }
@@ -75,57 +109,20 @@ func avatarClient(proxy string) *http.Client {
 // downloading or when it cannot be loaded. The download starts in the
 // background on first use, and the view redraws once it finishes.
 func (v *View) nodeAvatar(proxyURL string, url string) ui.ImageSource {
-	return avatarImage(proxyURL, url, v.invalidate)
+	return avatarImage(proxyURL, url, v.invalidateSoon)
 }
 
 // nodeAvatarBitmap returns the avatar as a bitmap, as widgets like
 // ui.Avatar take one; SVG pictures and pending or failed loads return nil.
 func (v *View) nodeAvatarBitmap(proxyURL string, url string) *ui.Bitmap {
-	return avatarBitmap(proxyURL, url, v.invalidate)
+	return avatarBitmap(proxyURL, url, v.invalidateSoon)
 }
 
 // avatarImage is the shared loader: invalidate, when set, redraws the
 // window that shows the avatar once it is ready.
 func avatarImage(proxyURL string, url string, invalidate func()) ui.ImageSource {
-	if url == "" {
-		return nil
-	}
-
-	avatars.Lock()
-	if img, ok := avatars.images[url]; ok {
-		avatars.Unlock()
-		return img
-	}
-	if avatars.busy[url] {
-		avatars.Unlock()
-		return nil
-	}
-	avatars.busy[url] = true
-	avatars.Unlock()
-
-	go func() {
-		img, emoticon := downloadAvatar(proxyURL, url)
-
-		avatars.Lock()
-		avatars.images[url] = img
-		if emoticon {
-			avatars.emoticons[url] = true
-		}
-		avatars.order = append(avatars.order, url)
-		for len(avatars.order) > maxAvatarCache {
-			oldest := avatars.order[0]
-			avatars.order = avatars.order[1:]
-			delete(avatars.images, oldest)
-		}
-		delete(avatars.busy, url)
-		avatars.Unlock()
-
-		if img != nil && invalidate != nil {
-			invalidate()
-		}
-	}()
-
-	return nil
+	img, _ := loadPicture(proxyURL, url, false, invalidate)
+	return img
 }
 
 // emoticonPicture reports whether the picture at url looks like an emoji or
@@ -138,40 +135,170 @@ func emoticonPicture(url string) bool {
 
 // avatarBitmap loads the avatar and keeps it only if it is a bitmap.
 func avatarBitmap(proxyURL string, url string, invalidate func()) *ui.Bitmap {
-	img, _ := avatarImage(proxyURL, url, invalidate).(*ui.Bitmap)
+	source, _ := loadPicture(proxyURL, url, false, invalidate)
+	img, _ := source.(*ui.Bitmap)
 	return img
 }
 
-// downloadAvatar fetches and decodes one picture, or returns nil when the
-// request, the response or the decoding fails. The second result reports
-// whether the picture looks like an emoji or sticker.
+// loadPicture returns the picture at url from the shared cache, starting a
+// download when it is not there. With wait true it waits for that download,
+// as Markdown's LoadImage does; without it, the caller keeps drawing and is
+// redrawn through invalidate when the picture arrives.
+func loadPicture(proxyURL, url string, wait bool, invalidate func()) (ui.ImageSource, error) {
+	if url == "" {
+		return nil, fmt.Errorf("empty image URL")
+	}
+
+	avatars.Lock()
+	if entry, ok := avatars.entries[url]; ok {
+		select {
+		case <-entry.done:
+			// A failed picture is retried after a pause, so one timeout or
+			// dropped handshake does not break it for the whole session.
+			if entry.err == nil || time.Since(entry.failedAt) < imageFailureTTL {
+				avatars.Unlock()
+				return entry.img, entry.err
+			}
+			delete(avatars.entries, url)
+			removeAvatarOrder(url)
+		default:
+			avatars.Unlock()
+			if wait {
+				<-entry.done
+				return entry.img, entry.err
+			}
+			return nil, nil
+		}
+	}
+
+	entry := &cachedPicture{done: make(chan struct{})}
+	avatars.entries[url] = entry
+	avatars.Unlock()
+
+	if wait {
+		img, err, emoticon := fetchPicture(proxyURL, url)
+		finishPicture(url, entry, img, err, emoticon)
+		return img, err
+	}
+
+	go func() {
+		img, err, emoticon := fetchPicture(proxyURL, url)
+		finishPicture(url, entry, img, err, emoticon)
+		if invalidate == nil {
+			return
+		}
+		if img != nil {
+			invalidate()
+			return
+		}
+		// Ask for a redraw once the failure is old enough to retry; the
+		// frame then starts a fresh download through loadPicture.
+		time.AfterFunc(imageFailureTTL+100*time.Millisecond, invalidate)
+	}()
+
+	return nil, nil
+}
+
+// finishPicture publishes a download's result and closes its done channel,
+// so the callers waiting in loadPicture can read it.
+func finishPicture(url string, entry *cachedPicture, img ui.ImageSource, err error, emoticon bool) {
+	avatars.Lock()
+	entry.img, entry.err = img, err
+	if err != nil {
+		entry.failedAt = time.Now()
+	}
+	if emoticon {
+		avatars.emoticons[url] = true
+	}
+	// A retried picture must not appear twice in the eviction order: the
+	// older entry would later evict the fresh one.
+	removeAvatarOrder(url)
+	avatars.order = append(avatars.order, url)
+	for len(avatars.order) > maxAvatarCache {
+		oldest := avatars.order[0]
+		avatars.order = avatars.order[1:]
+		delete(avatars.entries, oldest)
+		delete(avatars.emoticons, oldest)
+	}
+	avatars.Unlock()
+	close(entry.done)
+}
+
+// removeAvatarOrder drops url from the eviction order. The caller holds
+// avatars's lock.
+func removeAvatarOrder(url string) {
+	kept := avatars.order[:0]
+	for _, value := range avatars.order {
+		if value != url {
+			kept = append(kept, value)
+		}
+	}
+	avatars.order = kept
+}
+
+// fetchPicture downloads and decodes one picture, turning a failed load into
+// an error for Markdown's LoadImage.
+func fetchPicture(proxyURL, url string) (ui.ImageSource, error, bool) {
+	img, emoticon := downloadAvatar(proxyURL, url)
+	if img == nil {
+		return nil, fmt.Errorf("cannot load image %q", url), false
+	}
+	return img, nil, emoticon
+}
+
+// downloadAvatar fetches and decodes one picture, trying again after a
+// transient failure. It returns nil when every attempt fails. The second
+// result reports whether the picture looks like an emoji or sticker.
 func downloadAvatar(proxyURL string, url string) (ui.ImageSource, bool) {
+	imageSlots <- struct{}{}
+	defer func() { <-imageSlots }()
+
+	for attempt := 1; attempt <= imageDownloadAttempts; attempt++ {
+		img, emoticon, retry := downloadAvatarOnce(proxyURL, url)
+		if img != nil {
+			return img, emoticon
+		}
+		if !retry || attempt == imageDownloadAttempts {
+			break
+		}
+		time.Sleep(imageRetryBackoff)
+	}
+	return nil, false
+}
+
+// downloadAvatarOnce makes one attempt at a picture's download. retry says
+// whether another attempt may help: a timeout, a dropped connection or a
+// server error is transient, while a missing picture or a decode failure is
+// not.
+func downloadAvatarOnce(proxyURL string, url string) (ui.ImageSource, bool, bool) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
 	req.Header.Set("User-Agent", imageUserAgent)
 	req.Header.Set("Accept", "image/*,*/*;q=0.8")
 
 	resp, err := avatarClient(proxyURL).Do(req)
 	if err != nil {
-		return nil, false
+		return nil, false, true
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, false
+		retry := resp.StatusCode >= http.StatusInternalServerError ||
+			resp.StatusCode == http.StatusTooManyRequests
+		return nil, false, retry
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, false
+		return nil, false, true
 	}
 
 	img, err := ui.DecodeImage(body)
 	if err != nil {
-		return nil, false
+		return nil, false, false
 	}
-	return img, looksLikeEmoticon(body)
+	return img, looksLikeEmoticon(body), false
 }
 
 // maxEmoticonSide is the largest side a picture may have and still count as
@@ -242,14 +369,11 @@ func resolveImageURL(raw string) string {
 
 // markdownImages is a markdown.Options LoadImage that fetches through the
 // app's proxy, so pictures in a topic's body and its replies show as
-// pictures instead of their descriptions.
+// pictures instead of their descriptions. It shares the avatar cache, so a
+// sticker used in many replies is downloaded once.
 func markdownImages(proxyURL string) func(string) (ui.ImageSource, error) {
 	return func(raw string) (ui.ImageSource, error) {
 		link := resolveImageURL(raw)
-		img, _ := downloadAvatar(proxyURL, link)
-		if img == nil {
-			return nil, fmt.Errorf("cannot load image %q", raw)
-		}
-		return img, nil
+		return loadPicture(proxyURL, link, true, nil)
 	}
 }

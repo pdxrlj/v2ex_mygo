@@ -60,7 +60,13 @@ func NewClientWithToken(token string, proxy ...string) (*Client, error) {
 
 	client := resty.New().
 		SetBaseURL(baseURL).
-		SetRetryCount(3).
+		// A request without a timeout can hang the app's background work for
+		// as long as the network takes; ten seconds is long enough for a
+		// slow V2EX page but short enough to fail over to a retry.
+		SetTimeout(10*time.Second).
+		// Two retries keep a flaky proxy or server from delaying a failure
+		// for more than a few waits, while still riding out a transient drop.
+		SetRetryCount(2).
 		SetRetryWaitTime(time.Second).
 		SetRetryMaxWaitTime(3*time.Second).
 		AddRetryCondition(retryCondition).

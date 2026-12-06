@@ -3,6 +3,7 @@ package components
 import (
 	"fmt"
 	"log"
+	"sync"
 
 	"mygo_demo/assets/img"
 	"mygo_demo/internal/api"
@@ -13,21 +14,49 @@ import (
 )
 
 // subscriptionWindow is the notification list window the app keeps open.
-var subscriptionWindow *mygo.Window
+// The subscription poll invalidates it from another goroutine, so its
+// mutex guards the pointer.
+var (
+	subscriptionWindowMu sync.Mutex
+	subscriptionWindow   *mygo.Window
+)
+
+const (
+	subscriptionWindowWidth     = 560
+	subscriptionWindowHeight    = 620
+	subscriptionWindowMinWidth  = 420
+	subscriptionWindowMinHeight = 360
+)
+
+// subscriptionListActive reports whether the notification list has the
+// focus, as when the user is reading it. A reminder card would then only
+// cover the list, and the list refreshes itself when the poll adds a batch.
+func subscriptionListActive() bool {
+	subscriptionWindowMu.Lock()
+	win := subscriptionWindow
+	subscriptionWindowMu.Unlock()
+	return win != nil && win.IsFocused()
+}
 
 // invalidateSubscriptionWindow redraws the list when a poll adds a batch.
 func invalidateSubscriptionWindow() {
-	if subscriptionWindow != nil {
-		subscriptionWindow.Invalidate()
+	subscriptionWindowMu.Lock()
+	win := subscriptionWindow
+	subscriptionWindowMu.Unlock()
+	if win != nil {
+		win.Invalidate()
 	}
 }
 
 // OpenSubscriptionWindow lists the new-reply notifications of the followed
 // topics, marking them read.
 func OpenSubscriptionWindow(v *View) {
-	if subscriptionWindow != nil {
-		subscriptionWindow.Close()
-		subscriptionWindow = nil
+	subscriptionWindowMu.Lock()
+	old := subscriptionWindow
+	subscriptionWindow = nil
+	subscriptionWindowMu.Unlock()
+	if old != nil {
+		old.Close()
 	}
 
 	closeSubscriptionPopup()
@@ -35,13 +64,18 @@ func OpenSubscriptionWindow(v *View) {
 	v.invalidate()
 	invalidateTopicWindow()
 
+	windowX, windowY := bottomRightPosition(mygo.Screen.PrimaryDisplay(),
+		subscriptionWindowWidth, subscriptionWindowHeight)
+
 	var win *mygo.Window
 	win = mygo.NewWindow(mygo.WindowOptions{
 		Title:           "订阅通知",
-		Width:           560,
-		Height:          620,
-		MinWidth:        420,
-		MinHeight:       360,
+		Width:           subscriptionWindowWidth,
+		Height:          subscriptionWindowHeight,
+		X:               windowX,
+		Y:               windowY,
+		MinWidth:        subscriptionWindowMinWidth,
+		MinHeight:       subscriptionWindowMinHeight,
 		BackgroundColor: "light-dark(#f5f6f8, #16181c)",
 		Content: ui.View(func(c *ui.Context) {
 			useAppTheme(c)
@@ -83,11 +117,15 @@ func OpenSubscriptionWindow(v *View) {
 		}),
 	})
 
+	subscriptionWindowMu.Lock()
 	subscriptionWindow = win
+	subscriptionWindowMu.Unlock()
 	win.OnClosed(func() {
+		subscriptionWindowMu.Lock()
 		if subscriptionWindow == win {
 			subscriptionWindow = nil
 		}
+		subscriptionWindowMu.Unlock()
 	})
 	if err := win.SetIcon(img.LogoPNG); err != nil {
 		log.Printf("subscription window icon: %v", err)

@@ -78,6 +78,30 @@ func (v *View) NodeList(c *ui.Context) {
 			draggable := v.Filter == 0 && strings.TrimSpace(v.Query) == ""
 
 			if len(rows.pinned)+len(rows.normal) == 0 {
+				if v.nodesLoading() {
+					ui.Column(c).FillWidth().Grow(1).Padding(24).Center().Gap(10).
+						Children(func() {
+							ui.Spinner(c).Label("正在加载节点")
+							ui.Text(c, "正在加载节点列表…").FontSize(12).
+								TextColor(t.TextMuted)
+						})
+					return
+				}
+				if err := v.nodesError(); err != "" {
+					ui.Column(c).FillWidth().Grow(1).Padding(24).Center().
+						Gap(10).Children(func() {
+						ui.Text(c, err).FontSize(12).TextColor(t.TextMuted)
+						ui.ButtonBase(c).Label("重新加载节点").
+							Padding(5, 12).
+							Radius(6).
+							Border(1, t.Border.Alpha(0.4)).
+							Children(func() {
+								ui.Text(c, "重新加载").FontSize(11).TextColor(t.Text)
+							}).
+							OnClick(func() { v.retryNodes() })
+					})
+					return
+				}
 				ui.Column(c).FillWidth().Grow(1).Padding(24).Center().
 					Children(func() {
 						ui.Icon(c, icons.Nodes).FontSize(28).TextColor(t.TextMuted)
@@ -274,6 +298,7 @@ func (v *View) favoriteStar(c *ui.Context, n api.AllNodeInfo, icon *ui.SVG, colo
 				v.ShowToast("更新收藏失败")
 				return
 			}
+			v.invalidateFavorites()
 			v.invalidate()
 		})
 }

@@ -86,12 +86,7 @@ func move(names []string, rows []int, to int) []string {
 func (v *View) nodeRowsFor() nodeRows {
 	q := strings.ToLower(strings.TrimSpace(v.Query))
 
-	starred := map[string]bool{}
-	if favorites, err := v.FavoritesRepo.Favorites(); err == nil {
-		for _, f := range favorites {
-			starred[f.NodeName] = true
-		}
-	}
+	starred := v.favoriteNodeNames()
 
 	nodes := v.everyNode()
 	byName := make(map[string]api.AllNodeInfo, len(nodes))
