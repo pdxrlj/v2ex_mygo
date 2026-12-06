@@ -131,9 +131,16 @@ type TopicWindow struct {
 	body         markdown.Options
 	bodyPictures []pictureLink
 	repliesMD    map[int]*markdown.Options
-	// base64Open records which replies show their decoded Base64 text,
-	// keyed by reply id. The UI thread owns it.
-	base64Open map[int]bool
+	// base64Card is the reply and block whose decoded text shows over its
+	// chip while base64CardOpen; base64PanelHovered and base64LeaveAt track
+	// the pointer's stay on the card. base64Copied marks the block copied
+	// last, so its card can confirm for a moment. The UI thread owns them.
+	base64Card         base64CardKey
+	base64CardOpen     bool
+	base64PanelHovered bool
+	base64LeaveAt      time.Time
+	base64Copied       base64CardKey
+	base64CopiedAt     time.Time
 
 	// lightbox is the picture shown over the window, or nil when none is.
 	lightbox *lightbox

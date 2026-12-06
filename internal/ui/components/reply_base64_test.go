@@ -63,13 +63,15 @@ func TestFindBase64Blocks(t *testing.T) {
 	}
 }
 
-// TestReplyBase64ButtonShowsDecodedText checks that the control is in the
-// reply and that it reveals the decoded text on click and hides it again.
-func TestReplyBase64ButtonShowsDecodedText(t *testing.T) {
+// TestReplyBase64HoverShowsAndCopies checks that the quiet chip in a reply
+// reveals the decoded text while hovered, copies it on a click, and lets the
+// card go once the pointer leaves it.
+func TestReplyBase64HoverShowsAndCopies(t *testing.T) {
 	blocks := findBase64Blocks("MTI5ODM1ODA0NnR5YWlsLmNvbQ==")
 	if len(blocks) != 1 {
 		t.Fatalf("found %d blocks, want 1", len(blocks))
 	}
+	const decoded = "1298358046tyail.com"
 
 	tw := &TopicWindow{}
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -78,27 +80,38 @@ func TestReplyBase64ButtonShowsDecodedText(t *testing.T) {
 		})
 	}, 480, 300)
 
-	if _, ok := tt.Find("解析 Base64"); !ok {
-		t.Fatal("the reply should offer the Base64 control")
+	chip, ok := tt.Find("Base64")
+	if !ok {
+		t.Fatal("the reply should offer the Base64 chip")
 	}
-	if tt.HasText("1298358046tyail.com") {
-		t.Fatal("the decoded text should stay hidden until the control is clicked")
-	}
-
-	if err := tt.Click("解析 Base64"); err != nil {
-		t.Fatalf("click the Base64 control: %v", err)
-	}
-	if !tt.HasText("1298358046tyail.com") {
-		t.Fatalf("the decoded text did not show: %q", tt.Texts())
-	}
-	if _, ok := tt.Find("收起 Base64"); !ok {
-		t.Error("the control should offer to hide the decoded text")
+	if tt.HasText(decoded) {
+		t.Fatal("the decoded text should stay hidden until the chip is hovered")
 	}
 
-	if err := tt.Click("收起 Base64"); err != nil {
-		t.Fatalf("click the control again: %v", err)
+	// The chip hugs its label; the rest of the reply row is not a trigger.
+	tt.Move(400, chip.Y+chip.H/2)
+	if tt.HasText(decoded) {
+		t.Fatal("hovering past the chip opened its card")
 	}
-	if tt.HasText("1298358046tyail.com") {
-		t.Error("the decoded text should hide again")
+
+	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	if !tt.HasText(decoded) {
+		t.Fatalf("hovering the chip did not show the decoded text: %q", tt.Texts())
+	}
+
+	if err := tt.Click("复制"); err != nil {
+		t.Fatalf("click the copy action: %v", err)
+	}
+	if got := tt.Clipboard(); got != decoded {
+		t.Errorf("clipboard = %q, want %q", got, decoded)
+	}
+	if !tt.HasText("已复制") {
+		t.Errorf("the card did not confirm the copy: %q", tt.Texts())
+	}
+
+	tt.Move(470, 290)
+	tt.Advance(2 * base64CloseDelay)
+	if tt.HasText(decoded) {
+		t.Errorf("the decoded text should hide after the pointer leaves: %q", tt.Texts())
 	}
 }
