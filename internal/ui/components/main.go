@@ -16,6 +16,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// searchNodes and searchTopics are the two things the search box searches.
+const (
+	searchNodes  = 0
+	searchTopics = 1
+)
+
 // View is the state the interface shows, built again every frame.
 type View struct {
 	Win *mygo.Window
@@ -31,7 +37,26 @@ type View struct {
 	// TokenVisible shows the token input in plain text instead of dots.
 	TokenVisible bool
 
-	Query        string
+	// What the search box searches: its nodes, or the topics of the whole
+	// site. Each mode keeps its own text, so switching does not carry one
+	// search into the other.
+	SearchMode int
+	Query      string
+	// TopicQuery is the topic search text, and TopicSort the order its
+	// results follow.
+	TopicQuery string
+	TopicSort  api.SearchSort
+	// topicSearch holds the newest topic search, its rows and its state;
+	// it guards itself, as a search lands on a background goroutine.
+	topicSearch topicSearchState
+	// searchMu guards searchTimer, which pauses typing before asking the
+	// topic index.
+	searchMu    sync.Mutex
+	searchTimer *time.Timer
+	// nodeNames maps node ids to names for the search rows, built from the
+	// listing once it arrives; nodesMu guards it with the listing.
+	nodeNames map[int]string
+
 	Nav          string // nodes | favorites | profile | settings
 	SelectedNode string
 	Filter       int // 0 all, 1 favorites
@@ -82,6 +107,20 @@ type View struct {
 	userLoaded  bool
 	userErr     string
 	userEpoch   int
+
+	// memberTopics holds the topics the account created, loaded when the
+	// sidebar's "我的主题" page first opens. memberTopicsMu guards it with
+	// the load state; memberTopicsEpoch drops a result that arrives after
+	// the token changed.
+	memberTopicsMu      sync.Mutex
+	memberTopics        []api.TopicInfo
+	memberTopicsLoading bool
+	memberTopicsLoaded  bool
+	memberTopicsErr     string
+	// memberTopicsPage is the page the list shows; it is clamped to the
+	// pages the batch has, so a refresh that shortens the list stays valid.
+	memberTopicsPage  int
+	memberTopicsEpoch int
 
 	// invalidateMu guards invalidateTimer, which coalesces the redraws that
 	// picture downloads request in bursts.
@@ -228,6 +267,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 		ProxyURL:          proxyURL,
 		ProxyInput:        proxyURL,
 		TokenInput:        client.Key,
+		TopicSort:         api.SearchByRelevance,
 		nodeLayout:        layout,
 		notifSeenID:       notifSeen,
 		notifSeenSet:      notifSeenSet,
@@ -317,6 +357,8 @@ func (v *View) navTitle() string {
 		return "收藏节点"
 	case "profile":
 		return "我的资料"
+	case "my-topics":
+		return "我的主题"
 	case "settings":
 		return "系统设置"
 	case "messages":
@@ -426,6 +468,7 @@ func (v *View) fetchAllNodes() {
 	v.nodesMu.Lock()
 	v.nodesFetching = false
 	v.nodesLoaded = true
+	v.nodeNames = nil
 	if err != nil {
 		v.nodesErr = "加载节点列表失败"
 	} else {
@@ -456,6 +499,7 @@ func (v *View) retryNodes() {
 	v.nodesLoaded = false
 	v.nodesFetching = false
 	v.allNodes = nil
+	v.nodeNames = nil
 	v.nodesErr = ""
 	v.nodesMu.Unlock()
 	v.everyNode()
@@ -555,7 +599,90 @@ func (v *View) resetUser() {
 	v.userErr = ""
 	v.userEpoch++
 	v.userMu.Unlock()
+	v.resetMemberTopics()
 	v.startUserFetch()
+}
+
+// memberTopicsStatus returns the topics the account created with the state
+// of their fetch, starting it on the first call after the page opened.
+func (v *View) memberTopicsStatus() ([]api.TopicInfo, bool, string) {
+	v.startMemberTopicsFetch()
+	v.memberTopicsMu.Lock()
+	defer v.memberTopicsMu.Unlock()
+	return append([]api.TopicInfo(nil), v.memberTopics...),
+		v.memberTopicsLoading, v.memberTopicsErr
+}
+
+// startMemberTopicsFetch asks the legacy API for the account's topics once,
+// in the background, so opening the page does not wait for the network.
+func (v *View) startMemberTopicsFetch() {
+	v.userMu.Lock()
+	user := v.User
+	v.userMu.Unlock()
+	if user == nil || user.Username == "" {
+		return
+	}
+
+	v.memberTopicsMu.Lock()
+	if v.memberTopicsLoaded || v.memberTopicsLoading {
+		v.memberTopicsMu.Unlock()
+		return
+	}
+	v.memberTopicsLoading = true
+	epoch := v.memberTopicsEpoch
+	v.memberTopicsMu.Unlock()
+
+	topic := api.NewTopic(v._client)
+	username := user.Username
+	go func() {
+		topics, err := topic.ByMember(username)
+
+		v.memberTopicsMu.Lock()
+		if epoch != v.memberTopicsEpoch {
+			// The account changed while this request ran; drop its result.
+			v.memberTopicsMu.Unlock()
+			return
+		}
+		v.memberTopicsLoading = false
+		v.memberTopicsLoaded = true
+		if err != nil {
+			v.memberTopicsErr = "获取我的主题失败"
+		} else {
+			v.memberTopics = topics
+			v.memberTopicsErr = ""
+		}
+		v.memberTopicsMu.Unlock()
+
+		v.invalidate()
+	}()
+}
+
+// retryMemberTopics drops a failed fetch and tries again.
+func (v *View) retryMemberTopics() {
+	v.memberTopicsMu.Lock()
+	if v.memberTopicsLoading {
+		v.memberTopicsMu.Unlock()
+		return
+	}
+	v.memberTopicsLoaded = false
+	v.memberTopicsErr = ""
+	v.memberTopicsMu.Unlock()
+
+	v.startMemberTopicsFetch()
+	v.invalidate()
+}
+
+// resetMemberTopics closes and clears the list, as a new token's topics have
+// nothing in common with the old account's.
+func (v *View) resetMemberTopics() {
+	v.memberTopicsMu.Lock()
+	v.memberTopics = nil
+	v.memberTopicsLoading = false
+	v.memberTopicsLoaded = false
+	v.memberTopicsErr = ""
+	v.memberTopicsPage = 1
+	v.memberTopicsEpoch++
+	v.memberTopicsMu.Unlock()
 }
 
 // nodeTopicList returns the cached list for nodeName, fetching its first

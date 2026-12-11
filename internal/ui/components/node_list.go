@@ -29,7 +29,8 @@ func pinnedSectionHeight(n int) float32 {
 }
 
 // NodeList draws the middle column: its search and filters, then the pinned
-// nodes and the rest, each list reorderable by dragging in the full view.
+// nodes and the rest, each list reorderable by dragging in the full view. A
+// topic search replaces the lists with its results.
 func (v *View) NodeList(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Width(270).FillHeight().
@@ -37,40 +38,14 @@ func (v *View) NodeList(c *ui.Context) {
 		BorderWidth(0, 1, 0, 0).
 		BorderLinearGradient(fadeDivider(t)).
 		Children(func() {
-			ui.Column(c).Cursor(ui.CursorPointer).FillWidth().Padding(14, 12).Gap(10).
-				Children(func() {
-					if ui.SearchField(c, &v.Query).
-						Placeholder("搜索节点（名称/标题/别名）…").
-						FontSize(14).
-						Height(36).
-						Padding(6, 10).
-						Label("搜索节点").
-						Changed() {
-						v.invalidate()
-					}
-
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).
-						Children(func() {
-							v.filterButton(c,
-								"全部 ("+formatNumber(v.nodeTotal())+")", 0)
-							v.filterButton(c,
-								"已收藏 "+formatNumber(v.favoritesCount()), 1)
-							ui.Spacer(c)
-							ui.ButtonBase(c).Label("排序").
-								Padding(4, 8).
-								Radius(6).
-								Border(1, t.Border.Alpha(0.4)).
-								Children(func() {
-									ui.Text(c, "主题数").FontSize(11).TextColor(t.TextMuted)
-									ui.Text(c, " ▾").FontSize(10).TextColor(t.TextMuted)
-								}).
-								OnClick(func() {
-									c.Toast("排序方式：主题数从多到少")
-								})
-						})
-				})
+			v.searchArea(c)
 
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
+
+			if v.topicMode() {
+				v.topicSearchPanel(c)
+				return
+			}
 
 			rows := v.nodeRowsFor()
 			// Dragging changes the saved arrangement, which the search and

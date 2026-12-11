@@ -9,6 +9,8 @@ import (
 	"mygo_demo/internal/api"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // TestThreadRepliesBuildsConversations checks that a reply joins the comment
@@ -209,5 +211,239 @@ func TestFailReloadKeepsNewerRefresh(t *testing.T) {
 	if !loading || errText != "" {
 		t.Errorf("loading = %v, replyErr = %q; want the newer refresh untouched",
 			loading, errText)
+	}
+}
+
+// TestReplyMarkdownToolbarWrapsTyping checks that a Markdown button leaves
+// the caret inside its markers, so the word typed next is already bold, and
+// that the text area keeps the focus for it.
+func TestReplyMarkdownToolbarWrapsTyping(t *testing.T) {
+	owner := &View{webCookie: "cookie"}
+	tw := &TopicWindow{owner: owner, topic: &api.TopicInfo{ID: 1, Title: "话题"}}
+	tt := ui.NewTester(func(c *ui.Context) {
+		tw.replyComposer(c)
+	}, 560, 320)
+
+	if err := tt.Click("回复内容"); err != nil {
+		t.Fatalf("click reply box: %v", err)
+	}
+	tt.Type("ab")
+	if err := tt.Click("加粗 **文字**"); err != nil {
+		t.Fatalf("click bold: %v", err)
+	}
+	if tw.replyDraft != "ab****" {
+		t.Fatalf("draft after bold = %q, want %q", tw.replyDraft, "ab****")
+	}
+	tt.Type("cd")
+	if tw.replyDraft != "ab**cd**" {
+		t.Errorf("draft = %q, want %q", tw.replyDraft, "ab**cd**")
+	}
+	if tw.pendingInsert != (replyInsert{}) {
+		t.Errorf("pendingInsert = %+v, want it consumed", tw.pendingInsert)
+	}
+	if !tt.Focused("回复内容") {
+		t.Error("the text area should keep the focus after the insert")
+	}
+}
+
+// TestReplyPreviewSwitchesTheBody checks that the preview replaces the
+// editor rather than sitting beside it, and that the draft survives the
+// switch both ways.
+func TestReplyPreviewSwitchesTheBody(t *testing.T) {
+	owner := &View{webCookie: "cookie"}
+	tw := &TopicWindow{
+		owner:      owner,
+		topic:      &api.TopicInfo{ID: 1, Title: "话题"},
+		replyDraft: "# 标题\n\n**粗体**",
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		tw.replyComposer(c)
+	}, 560, 320)
+
+	if _, ok := tt.Find("回复内容"); !ok {
+		t.Fatal("the editor should be there while writing")
+	}
+	if err := tt.Click("预览"); err != nil {
+		t.Fatalf("click preview: %v", err)
+	}
+	if _, ok := tt.Find("回复内容"); ok {
+		t.Error("the editor should give way to the preview")
+	}
+	if tw.replyDraft != "# 标题\n\n**粗体**" {
+		t.Errorf("draft = %q, want it kept", tw.replyDraft)
+	}
+	if err := tt.Click("编写"); err != nil {
+		t.Fatalf("click write: %v", err)
+	}
+	if _, ok := tt.Find("回复内容"); !ok {
+		t.Error("the editor should come back from the preview")
+	}
+}
+
+// TestReplyButtonAimsComposer checks the 回复 on a reply: one click names
+// that author in a chip over the box, leaves the draft to the words of the
+// answer, and the mention goes back on only when it is posted.
+func TestReplyButtonAimsComposer(t *testing.T) {
+	owner := &View{webCookie: "cookie"}
+	tw := &TopicWindow{
+		owner:     owner,
+		topic:     &api.TopicInfo{ID: 1, Title: "话题"},
+		repliesMD: map[int]*markdown.Options{},
+	}
+	node := replyNode{
+		reply: api.ReplyInfo{
+			ID:      7,
+			Content: "原回复的正文",
+			Created: 1700000000,
+			Member:  &api.MemberInfo{Username: "EgbertW"},
+		},
+		floor:  7,
+		parent: -1,
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tw.replyRow(c, node, true)
+		tw.replyComposer(c)
+	}, 560, 420)
+
+	if err := tt.Click("回复 EgbertW"); err != nil {
+		t.Fatalf("click reply: %v", err)
+	}
+	if tw.replyTo != "EgbertW" {
+		t.Errorf("replyTo = %q, want EgbertW", tw.replyTo)
+	}
+	if tw.replyDraft != "" {
+		t.Errorf("draft = %q, want the words alone, the mention in the chip", tw.replyDraft)
+	}
+	if !tt.Focused("回复内容") {
+		t.Error("the composer should take the focus")
+	}
+	tt.Type("收到")
+	if got := replyPost(tw.replyTo, tw.replyDraft); got != "@EgbertW 收到" {
+		t.Errorf("posted = %q, want the mention on when posted", got)
+	}
+}
+
+// TestReplyButtonKeepsWhatIsWritten checks the edges of the same click at
+// posting time: a draft already opening with the mention is not mentioned
+// twice, one holding other words gets the mention in front of them, and one
+// answering somebody else has its target swapped rather than doubled.
+func TestReplyButtonKeepsWhatIsWritten(t *testing.T) {
+	owner := &View{webCookie: "cookie"}
+
+	newWindow := func(draft string) *TopicWindow {
+		tw := &TopicWindow{
+			owner:      owner,
+			topic:      &api.TopicInfo{ID: 1, Title: "话题"},
+			repliesMD:  map[int]*markdown.Options{},
+			replyDraft: draft,
+		}
+		node := replyNode{
+			reply: api.ReplyInfo{
+				ID:      7,
+				Content: "原回复",
+				Member:  &api.MemberInfo{Username: "EgbertW"},
+			},
+			floor:  7,
+			parent: -1,
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			tw.replyRow(c, node, true)
+			tw.replyComposer(c)
+		}, 560, 420)
+		if err := tt.Click("回复 EgbertW"); err != nil {
+			t.Fatalf("click reply: %v", err)
+		}
+		return tw
+	}
+
+	same := newWindow("@EgbertW 之前的回复")
+	if got := replyPost(same.replyTo, same.replyDraft); got != "@EgbertW 之前的回复" {
+		t.Errorf("posted = %q, want the mention it already had", got)
+	}
+	plain := newWindow("先写了一半")
+	if got := replyPost(plain.replyTo, plain.replyDraft); got != "@EgbertW 先写了一半" {
+		t.Errorf("posted = %q, want the mention leading what was written", got)
+	}
+	other := newWindow("@daishankeke 先写了一半")
+	if got := replyPost(other.replyTo, other.replyDraft); got != "@EgbertW 先写了一半" {
+		t.Errorf("posted = %q, want the old target swapped", got)
+	}
+}
+
+// TestPostedMentionLandsInThread closes the loop the reply button opens: a
+// reply posted with the mention leading is read back as an answer to that
+// floor, so the thread the window redraws shows the branch it just made.
+func TestPostedMentionLandsInThread(t *testing.T) {
+	replies := []api.ReplyInfo{
+		{ID: 1, Content: "我先说一句", Member: &api.MemberInfo{Username: "EgbertW"}},
+		{ID: 2, Content: "@EgbertW 这是我的回答", Member: &api.MemberInfo{Username: "vsitebon"}},
+		{ID: 3, Content: "@daishankeke 另一支", Member: &api.MemberInfo{Username: "other"}},
+	}
+
+	nodes := threadReplies(replies)
+	if got := nodes[1].replyTo; got != "EgbertW" {
+		t.Errorf("replyTo = %q, want EgbertW", got)
+	}
+	if got := nodes[1].parent; got != 0 {
+		t.Errorf("parent = %d, want the floor it answers", got)
+	}
+	if got := nodes[1].content; got != "这是我的回答" {
+		t.Errorf("content = %q, want the mention taken off", got)
+	}
+	if got := nodes[1].replyFor; got != 1 {
+		t.Errorf("replyFor = %d, want floor 1", got)
+	}
+	if got := nodes[2].parent; got != -1 {
+		t.Errorf("parent = %d, want a mention nobody said hanging at the root", got)
+	}
+}
+
+// TestTopicMarkdownResolvesMentions checks that @name in a reply becomes one
+// link to that member, so the mention reads as a unit and opens their page,
+// and that a team mention, which V2EX has no page for, stays text.
+func TestTopicMarkdownResolvesMentions(t *testing.T) {
+	tw := &TopicWindow{}
+	o := tw.topicMarkdown(&markdown.Options{})
+
+	dest, ok := o.Resolve(parser.Inline{Kind: parser.Mention, Text: "@lvye"})
+	if !ok || dest != "https://www.v2ex.com/member/lvye" {
+		t.Errorf("resolved %q, %v; want the member page", dest, ok)
+	}
+
+	if _, ok := o.Resolve(parser.Inline{Kind: parser.Mention, Text: "@github/docs"}); ok {
+		t.Error("a team mention should stay text")
+	}
+	if _, ok := o.Resolve(parser.Inline{Kind: parser.Text, Text: "lvye"}); ok {
+		t.Error("plain text is not a mention")
+	}
+}
+
+// TestReplyComposerFixesFullWidthAt checks the IME case: a full-width ＠
+// typed in Chinese mode turns into the ASCII @ the site reads, so the name
+// follows it without a gap instead of mentioning nobody.
+func TestReplyComposerFixesFullWidthAt(t *testing.T) {
+	owner := &View{webCookie: "cookie"}
+	tw := &TopicWindow{
+		owner:     owner,
+		topic:     &api.TopicInfo{ID: 1, Title: "话题"},
+		repliesMD: map[int]*markdown.Options{},
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		tw.replyComposer(c)
+	}, 560, 320)
+
+	if err := tt.Click("回复内容"); err != nil {
+		t.Fatalf("click reply box: %v", err)
+	}
+	// Typed the way a Chinese IME leaves it; one build folds it to ASCII.
+	tt.Type("＠lvye")
+	if got := tw.replyDraft; got != "@lvye" {
+		t.Fatalf("draft = %q, want the ASCII mention", got)
+	}
+	tt.Type(" x")
+	if got := tw.replyDraft; got != "@lvye x" {
+		t.Errorf("draft = %q, want the typing to follow the mention", got)
 	}
 }

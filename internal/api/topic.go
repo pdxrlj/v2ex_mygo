@@ -18,6 +18,11 @@ const latestTopicsPath = "topics/latest.json"
 // the same plain-array, unpaginated shape as latestTopicsPath.
 const hotTopicsPath = "topics/hot.json"
 
+// memberTopicsPath is the legacy V2EX API 1.0 endpoint that lists the topics a
+// member created, newest first. It has the same plain-array, unpaginated
+// shape as latestTopicsPath, and takes the member name as a query parameter.
+const memberTopicsPath = "topics/show.json"
+
 // nodePagePath is the public node page listing the same topics as the API
 // 2.0 node endpoint, with each row's poster name and avatar.
 const nodePagePath = "/go/"
@@ -199,6 +204,31 @@ func (t *Topic) Hot() ([]TopicInfo, error) {
 	resp, err := t.Client.R().
 		SetResult(&topics).
 		Get(hotTopicsPath)
+	if err != nil {
+		return nil, err
+	}
+	if resp.IsError() {
+		return nil, fmt.Errorf("v2ex api error: %s", resp.Status())
+	}
+
+	return topics, nil
+}
+
+// ByMember returns the topics a member created, newest first, from the
+// legacy V2EX API 1.0 endpoint. The response is a plain array and the
+// endpoint is not paginated, so a prolific member gets only the batch the
+// site chooses to return. Cache the result rather than requesting it each
+// frame.
+func (t *Topic) ByMember(username string) ([]TopicInfo, error) {
+	if username == "" {
+		return nil, fmt.Errorf("member name is required")
+	}
+
+	var topics []TopicInfo
+	resp, err := t.Client.R().
+		SetQueryParam("username", username).
+		SetResult(&topics).
+		Get(memberTopicsPath)
 	if err != nil {
 		return nil, err
 	}

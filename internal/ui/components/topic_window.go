@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // topicWindow is the single topic window the app keeps open. Opening a
@@ -31,7 +32,32 @@ var (
 	topicWindow   *mygo.Window
 )
 
-// OpenTopicWindow opens a window showing one topic: its body on top, fixed,
+// memberURL is where a mention opens: the member's page on the site.
+const memberURL = "https://www.v2ex.com/member/"
+
+// topicMarkdown fills the options a body, a reply or the preview renders
+// with: pictures through the app's proxy and the window's lightbox, and
+// mentions as member links. A mention then reads as one unit, the way the
+// site draws it, and opens that member's page instead of sitting in the
+// text as an @ and a word that can break across lines.
+func (t *TopicWindow) topicMarkdown(o *markdown.Options) *markdown.Options {
+	o.LoadImage = markdownImages(t.proxy)
+	o.Block = t.markdownPictureBlock
+	o.Resolve = func(in parser.Inline) (string, bool) {
+		if in.Kind != parser.Mention {
+			return "", false
+		}
+		name := in.Login()
+		// A team mention such as @org/team names nobody V2EX knows.
+		if name == "" || strings.Contains(name, "/") {
+			return "", false
+		}
+		return memberURL + name, true
+	}
+	return o
+}
+
+// openTopicWindow opens a window showing one topic: its body on top, fixed,
 // and every reply below it, scrolling in the space left.
 func OpenTopicWindow(v *View, topic api.TopicInfo) {
 	topicWindowMu.Lock()
@@ -51,9 +77,8 @@ func OpenTopicWindow(v *View, topic api.TopicInfo) {
 		splitPercent: loadTopicSplit(v.SettingsRepo),
 	}
 	// The body's pictures load through the app's proxy too, and open in
-	// the window's lightbox.
-	tw.body.LoadImage = markdownImages(tw.proxy)
-	tw.body.Block = tw.markdownPictureBlock
+	// the window's lightbox; its mentions are the member links below.
+	tw.topicMarkdown(&tw.body)
 
 	tw.win = mygo.NewWindow(mygo.WindowOptions{
 		Title:  topic.Title,
@@ -157,6 +182,16 @@ type TopicWindow struct {
 	replyEmojiOpen bool
 	replyEmojiTab  int
 	pendingEmoji   string
+	// replyPreviewTab picks what the composer shows: 0 the draft as
+	// Markdown, 1 the draft as the thread will render it. pendingInsert is
+	// the Markdown a toolbar button queued for the next build to put at the
+	// caret, as pendingEmoji is an emoji.
+	replyPreviewTab int
+	pendingInsert   replyInsert
+	// replyTo names the reply the composer answers, so its head can say so
+	// and the reader knows who the next @ is aimed at. Empty when the box
+	// answers the topic itself.
+	replyTo string
 	// focusReplyDraft gives the text area the focus on the next build, after
 	// an emoji click or after the panel closes.
 	focusReplyDraft bool
@@ -257,8 +292,11 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 	if sent {
 		t.replyDraft = ""
 		t.pendingEmoji = ""
+		t.pendingInsert = replyInsert{}
 		t.replyEmojiOpen = false
 		t.replyEmojiTab = 0
+		t.replyPreviewTab = 0
+		t.replyTo = ""
 	}
 
 	th := c.Theme()
@@ -526,6 +564,9 @@ func (t *TopicWindow) setTopic(topic *api.TopicInfo) {
 	t.topic = topic
 	t.err = nil
 	t.bodyPictures = pictureLinks(topic.Content)
+	// A new topic has its own thread, and whoever the last reply answered
+	// is not in it.
+	t.replyTo = ""
 }
 
 // retryLoad drops the failed topic state, so the next frame starts the
@@ -839,10 +880,10 @@ func (t *TopicWindow) replyComposer(c *ui.Context) {
 	noticeOK := t.replyNoticeOK
 	t.mu.Unlock()
 
-	ui.Column(c).FillWidth().Padding(12).Radius(10).
+	ui.Column(c).FillWidth().Padding(14).Radius(12).
 		Background(th.Surface).
-		Border(1, th.Border.Alpha(0.4)).
-		Gap(8).
+		Border(1, th.Border.Alpha(0.35)).
+		Gap(10).
 		Children(func() {
 			if cookie == "" {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -866,72 +907,170 @@ func (t *TopicWindow) replyComposer(c *ui.Context) {
 				return
 			}
 
-			ui.Text(c, "回复主题").FontSize(11).TextColor(th.TextMuted)
-			area := ui.TextArea(c, &t.replyDraft).
-				FontSize(12).
-				Height(64).
-				Padding(6, 8).
-				Placeholder("写下你的回复…").
-				Label("回复内容")
-			// An emoji click runs between frames, where the text area's
-			// Element is no longer valid, so it waits for this build.
-			t.insertPendingEmoji(area)
-			if t.focusReplyDraft {
-				area.Focus(ui.FocusOptions{PreventScroll: true})
-				t.focusReplyDraft = false
-			}
-
-			if t.replyEmojiOpen {
-				t.replyEmojiPanel(c)
-			}
-
-			ui.Text(c, "支持 Markdown、Emoji 与图片表情；也可按 Win + . 输入系统表情。").
-				FontSize(10).TextColor(th.TextMuted)
-
+			// The head names who the reply answers, as a chip of the accent
+			// the way a node is tagged, and switches the body between
+			// writing the reply and seeing it as the thread will show it.
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				if notice != "" {
-					color := th.Accent
-					if !noticeOK {
-						color = th.Warning
-					}
-					ui.Text(c, notice).FontSize(11).TextColor(color).
-						Grow(1).MaxLines(2)
+				ui.Text(c, "回复").FontSize(11).FontWeight(600).
+					TextColor(th.TextMuted)
+				if t.replyTo == "" {
+					ui.Text(c, "主题").FontSize(11).FontWeight(600).
+						TextColor(th.TextMuted)
 				} else {
-					ui.Spacer(c)
+					t.replyToChip(c)
+				}
+				ui.Spacer(c)
+				seg := ui.Segmented(c, &t.replyPreviewTab, "编写", "预览").
+					Label("编写或预览")
+				if seg.Changed() && t.replyPreviewTab == 0 {
+					// Back to writing: the caret belongs in the draft already.
+					t.focusReplyDraft = true
+				}
+			})
+
+			if t.replyPreviewTab == 1 {
+				t.replyPreview(c)
+			} else {
+				area := ui.TextArea(c, &t.replyDraft).
+					FontSize(12.5).
+					Height(88).
+					Padding(8, 10).
+					Radius(8).
+					Background(th.Background).
+					Border(1, th.Border.Alpha(0.45)).
+					Placeholder("写下你的回复…  支持 Markdown").
+					Label("回复内容")
+				if area.Focused() {
+					area.Border(1, th.Accent.Alpha(0.5))
+				}
+				// An emoji or a Markdown snippet clicked in an earlier frame
+				// waits for this build, where the Element is valid again.
+				t.insertPendingEmoji(area)
+				t.insertPendingMarkup(area)
+				if t.focusReplyDraft {
+					area.Focus(ui.FocusOptions{PreventScroll: true})
+					t.focusReplyDraft = false
+				}
+				if area.Shortcut(ui.Ctrl, ui.KeyEnter) ||
+					area.Shortcut(ui.Super, ui.KeyEnter) {
+					t.submitReply()
+				}
+				if area.Changed() {
+					// A Chinese IME types the full-width ＠, which the site
+					// reads as plain text and which looks split from the
+					// name it was meant to mention.
+					t.normalizeMentionInput(area)
+					t.invalidate()
 				}
 
-				label := "表情"
 				if t.replyEmojiOpen {
-					label = "收起表情"
+					t.replyEmojiPanel(c)
 				}
-				ui.ButtonBase(c).Label(label).
-					Padding(4, 10).Radius(6).
-					Background(th.Background).
-					Border(1, th.Border.Alpha(0.4)).
-					Children(func() {
+			}
+
+			if notice != "" {
+				color := th.Accent
+				if !noticeOK {
+					color = th.Warning
+				}
+				ui.Text(c, notice).FontSize(11).TextColor(color).MaxLines(2)
+			}
+
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
+					for _, tool := range replyMarkdownTools {
+						tool := tool
+						var button ui.Element
+						button = ui.ButtonBase(c).Label(tool.hint).
+							Size(tool.width, 24).Radius(6).
+							Cursor(ui.CursorPointer).
+							Tooltip(tool.hint).
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								if button.Hovered() {
+									p.Fill(r, th.SurfaceHover, 6)
+								}
+							})
+						button.Children(func() {
+							mark := ui.Text(c, tool.label).FontSize(11).
+								TextColor(th.TextMuted)
+							if tool.bold {
+								mark.FontWeight(700)
+							}
+							if tool.italic {
+								mark.Italic()
+							}
+						}).OnClick(func() {
+							t.pendingInsert = tool.insert
+							t.focusReplyDraft = true
+							t.invalidate()
+						})
+					}
+				})
+
+				ui.Spacer(c)
+
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					label := "表情"
+					if t.replyEmojiOpen {
+						label = "收起表情"
+					}
+					var emojiButton ui.Element
+					emojiButton = ui.ButtonBase(c).Label(label).
+						Padding(0, 10).Radius(6).Height(26).
+						Cursor(ui.CursorPointer).
+						Border(1, th.Border.Alpha(0.45)).
+						Draw(func(p *ui.Painter, r ui.Rect) {
+							if emojiButton.Hovered() {
+								p.Fill(r, th.SurfaceHover, 6)
+							}
+						})
+					emojiButton.Children(func() {
 						ui.Text(c, label).FontSize(11).TextColor(th.Text)
-					}).
-					OnClick(func() {
+					}).OnClick(func() {
 						t.replyEmojiOpen = !t.replyEmojiOpen
+						t.replyPreviewTab = 0
 						t.focusReplyDraft = true
 						t.invalidate()
 					})
 
-				label = "发表评论"
-				if sending {
-					label = "发送中…"
-				}
-				ui.ButtonBase(c).Label("发表评论").
-					Padding(4, 10).Radius(6).Background(th.Accent).
-					Children(func() {
-						ui.Text(c, label).FontSize(11).
+					submitLabel := "发表评论"
+					if sending {
+						submitLabel = "发送中…"
+					}
+					var submit ui.Element
+					submit = ui.ButtonBase(c).Label("发表评论（Ctrl+Enter）").
+						Padding(0, 14).Radius(6).Height(26).
+						Background(th.Accent).
+						Cursor(ui.CursorPointer).
+						Tooltip("Ctrl+Enter 发送")
+					if strings.TrimSpace(t.replyDraft) == "" || sending {
+						submit = submit.Background(th.Accent.Alpha(0.45))
+					}
+					submit.Children(func() {
+						ui.Text(c, submitLabel).FontSize(11).FontWeight(600).
 							TextColor(ui.Hex("#FFFFFF"))
-					}).
-					OnClick(func() {
+					}).OnClick(func() {
 						t.submitReply()
 					})
+				})
 			})
 		})
+}
+
+// normalizeMentionInput turns a full-width ＠ in the draft into the ASCII @
+// the site reads, one per frame: an IME in Chinese mode types the wide one,
+// which mentions nobody and leaves a gap before the name.
+func (t *TopicWindow) normalizeMentionInput(area ui.Element) {
+	for i, r := range []rune(t.replyDraft) {
+		if r == '＠' {
+			// The swap keeps the length, so the caret the typing left
+			// stays where it was rather than jumping to the mention.
+			start, end := area.TextSelection()
+			area.ReplaceText(i, i+1, "@")
+			area.SetTextSelection(start, end)
+			return
+		}
+	}
 }
 
 // insertPendingEmoji puts a clicked emoji in at the text area's caret, as an
@@ -945,6 +1084,134 @@ func (t *TopicWindow) insertPendingEmoji(area ui.Element) {
 	area.ReplaceText(start, end, t.pendingEmoji)
 	t.pendingEmoji = ""
 	t.focusReplyDraft = true
+}
+
+// replyInsert is the Markdown a toolbar button adds: before and after the
+// selection, or the prefix of a line at the caret.
+type replyInsert struct {
+	before, after string
+	line          string
+}
+
+// replyTool is one button of the composer's Markdown bar: what it writes,
+// the glyph it shows and how wide it is.
+type replyTool struct {
+	label  string
+	hint   string
+	bold   bool
+	italic bool
+	width  float32
+	insert replyInsert
+}
+
+// replyMarkdownTools are the composer's Markdown buttons, left to right.
+// They write the syntax V2EX renders, so a reply looks in the thread as it
+// looked in the preview, and wraps the selection when there is one.
+var replyMarkdownTools = []replyTool{
+	{label: "B", hint: "加粗 **文字**", bold: true, width: 24,
+		insert: replyInsert{before: "**", after: "**"}},
+	{label: "I", hint: "斜体 *文字*", italic: true, width: 24,
+		insert: replyInsert{before: "*", after: "*"}},
+	{label: "</>", hint: "行内代码 `代码`", width: 30,
+		insert: replyInsert{before: "`", after: "`"}},
+	{label: "链接", hint: "链接 [文字](地址)", width: 40,
+		insert: replyInsert{before: "[", after: "](https://)"}},
+	{label: "引用", hint: "引用 > 引文", width: 40,
+		insert: replyInsert{line: "> "}},
+}
+
+// insertPendingMarkup puts the Markdown a toolbar button queued at the
+// caret, wrapping the selection when there is one and leaving the caret
+// inside the markers otherwise, so the next word is already bold, italic or
+// code. It runs while the composer builds, where the area's Element is
+// valid.
+func (t *TopicWindow) insertPendingMarkup(area ui.Element) {
+	ins := t.pendingInsert
+	if ins.before == "" && ins.after == "" && ins.line == "" {
+		return
+	}
+	t.pendingInsert = replyInsert{}
+
+	start, end := area.TextSelection()
+	runes := []rune(t.replyDraft)
+	if start > len(runes) {
+		start = len(runes)
+	}
+	if end > len(runes) {
+		end = len(runes)
+	}
+	if start > end {
+		start, end = end, start
+	}
+	selected := string(runes[start:end])
+
+	text, caret := ins.line+selected, start+len([]rune(ins.line))
+	if ins.line == "" {
+		text = ins.before + selected + ins.after
+		caret = start + len([]rune(ins.before))
+	}
+	area.ReplaceText(start, end, text)
+	area.SetTextSelection(caret, caret+len([]rune(selected)))
+	t.focusReplyDraft = true
+}
+
+// replyToChip tags the reply the composer answers, the way a node is
+// tagged: the name in the accent on a tint of it, with a cross that gives
+// the box back to the topic while keeping the words already written.
+func (t *TopicWindow) replyToChip(c *ui.Context) {
+	th := c.Theme()
+
+	var chip ui.Element
+	chip = ui.ButtonBase(c).Label("取消回复 @"+t.replyTo).
+		Padding(1, 7).Height(20).Radius(999).
+		Gap(4).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).
+		Background(th.Accent.Alpha(0.12)).
+		Border(1, th.Accent.Alpha(0.3)).
+		Tooltip("点击取消回复 @" + t.replyTo).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if chip.Hovered() {
+				p.Fill(r, th.Accent.Alpha(0.2), 999)
+			}
+		})
+	chip.Children(func() {
+		ui.Text(c, "@"+t.replyTo).FontSize(10.5).FontWeight(600).
+			TextColor(th.Accent)
+		ui.Icon(c, icons.Close).FontSize(8).TextColor(th.Accent.Alpha(0.7))
+	}).OnClick(func() {
+		t.replyTo = ""
+		t.invalidate()
+	})
+}
+
+// replyPreview shows the draft as the thread will render it, with the same
+// Markdown options a reply gets, so the preview keeps the promise the box
+// makes about what gets posted.
+func (t *TopicWindow) replyPreview(c *ui.Context) {
+	th := c.Theme()
+
+	box := ui.Box(c).FillWidth().Height(88).Radius(8).
+		Background(th.Background).
+		Border(1, th.Border.Alpha(0.45)).
+		Padding(6, 8)
+	if strings.TrimSpace(t.replyDraft) == "" && t.replyTo == "" {
+		box.Children(func() {
+			ui.Text(c, "编辑区里的 Markdown 会按帖子里的样子排在这里。").
+				FontSize(11).TextColor(th.TextMuted.Alpha(0.75))
+		})
+		return
+	}
+
+	// The chip is not in the draft, so the preview puts it back: what shows
+	// here is what the thread will show once posted.
+	box.Children(func() {
+		ui.Scroll(c).FillWidth().FillHeight().Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				markdown.View(c, replyPost(t.replyTo, t.replyDraft),
+					t.topicMarkdown(&markdown.Options{}))
+			})
+		})
+	})
 }
 
 // replyEmojiPanel draws the composer's emoji picker. Unicode emoji need no
@@ -1027,7 +1294,13 @@ func (t *TopicWindow) submitReply() {
 	if t.owner == nil || t.topic == nil {
 		return
 	}
-	content := strings.TrimSpace(t.replyDraft)
+	if strings.TrimSpace(t.replyDraft) == "" {
+		t.setReplyNotice("回复内容不能为空", false)
+		return
+	}
+	// The chip above the box is not part of the draft; the @name goes back
+	// on here, where V2EX reads it as the reply's target.
+	content := replyPost(t.replyTo, t.replyDraft)
 	if content == "" {
 		t.setReplyNotice("回复内容不能为空", false)
 		return
@@ -1425,6 +1698,133 @@ func splitMention(content string) (mention, rest string) {
 	return s[1:], ""
 }
 
+// replyButton is the "回复" a row offers: one click aims the composer at
+// this author, names the target in its head and leaves the mention in the
+// draft, so a reply in a long thread says who it answers.
+func (t *TopicWindow) replyButton(c *ui.Context, author string) {
+	th := c.Theme()
+
+	var button ui.Element
+	button = ui.ButtonBase(c).Label("回复 "+author).
+		Padding(1, 6).
+		Radius(5).
+		Height(18).
+		Cursor(ui.CursorPointer).
+		Tooltip("回复 @" + author).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if button.Hovered() {
+				p.Fill(r, th.Accent.Alpha(0.13), 5)
+			}
+		})
+	button.Children(func() {
+		color := th.TextMuted
+		if button.Hovered() {
+			color = th.Accent
+		}
+		ui.Text(c, "回复").FontSize(10.5).TextColor(color)
+	}).OnClick(func() {
+		t.startReplyTo(c, author)
+	})
+}
+
+// startReplyTo points the composer at one reply. The target is held as a
+// chip above the box rather than written into it: the draft stays the words
+// the answer is made of, and replyPost puts the @name back on when it is
+// posted, which is the one place V2EX reads it.
+func (t *TopicWindow) startReplyTo(c *ui.Context, author string) {
+	if t.owner == nil || author == "" {
+		return
+	}
+	if cookie, _, _, _, _ := t.owner.webSnapshot(); cookie == "" {
+		c.Toast("先在左侧登录 V2EX 网页版，才能回复")
+		return
+	}
+
+	t.replyTo = author
+	t.replyPreviewTab = 0
+	t.focusReplyDraft = true
+	t.invalidate()
+}
+
+// replyPost joins the target's mention to the draft, which is what V2EX
+// stores and reads back as an answer. A draft that already opens with a
+// mention keeps its place: the one naming this target is left alone, and one
+// naming somebody else is swapped, so the posted reply answers the row the
+// button was clicked on rather than two people at once.
+func replyPost(target, draft string) string {
+	draft = strings.TrimSpace(draft)
+	if target == "" {
+		return draft
+	}
+	if span, ok := headMention(draft); ok && strings.EqualFold(span.name, target) {
+		return draft
+	}
+
+	if span, ok := headMention(draft); ok {
+		runes := []rune(draft)
+		return string(runes[:span.start]) + "@" + target + " " +
+			string(runes[span.end:])
+	}
+	return "@" + target + " " + draft
+}
+
+// mentionSpan is where the @name at a draft's head sits, in runes, and the
+// name itself.
+type mentionSpan struct {
+	start, end int
+	name       string
+}
+
+// headMention finds the @name that opens a draft, if one does. It reads the
+// same shape splitMention reads in a posted reply: @, a name of letters,
+// digits, _ and -, then a space or the end of the text.
+func headMention(draft string) (mentionSpan, bool) {
+	runes := []rune(draft)
+	i := 0
+	for i < len(runes) && isMentionSpace(runes[i]) {
+		i++
+	}
+	if i >= len(runes) || runes[i] != '@' {
+		return mentionSpan{}, false
+	}
+
+	j := i + 1
+	for j < len(runes) && isMentionRune(runes[j]) {
+		j++
+	}
+	if j == i+1 {
+		return mentionSpan{}, false
+	}
+	nameEnd := j
+	if j < len(runes) && !isMentionSpace(runes[j]) {
+		return mentionSpan{}, false
+	}
+	// Take the space that ends the name with it, so swapping the mention
+	// for another does not leave two behind.
+	if j < len(runes) && (runes[j] == ' ' || runes[j] == '\t') {
+		j++
+	}
+	return mentionSpan{start: i, end: j, name: string(runes[i+1 : nameEnd])}, true
+}
+
+// isMentionSpace reports whether r ends a mention.
+func isMentionSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\r' || r == '\n'
+}
+
+// isMentionRune reports whether r can be part of a V2EX username.
+func isMentionRune(r rune) bool {
+	switch {
+	case r == '-' || r == '_':
+		return true
+	case r >= '0' && r <= '9':
+		return true
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		return true
+	}
+	return false
+}
+
 // replyRow draws one reply as a row of the thread: avatar in a narrow
 // gutter, meta and content beside it, no card of its own. The meta line
 // carries the author, the poster and reply-target tags and, at the right,
@@ -1450,10 +1850,7 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 
 	md, ok := t.repliesMD[reply.ID]
 	if !ok {
-		md = &markdown.Options{
-			LoadImage: markdownImages(t.proxy),
-			Block:     t.markdownPictureBlock,
-		}
+		md = t.topicMarkdown(&markdown.Options{})
 		t.repliesMD[reply.ID] = md
 	}
 
@@ -1489,6 +1886,11 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 				ui.Text(c, fmt.Sprintf("#%d · %s",
 					node.floor, timeAgo(reply.Created))).
 					FontSize(10).TextColor(th.TextMuted)
+				// A reply with no member behind it has no name to mention,
+				// so there is nobody for the button to answer.
+				if reply.Member != nil && reply.Member.Username != "" {
+					t.replyButton(c, author)
+				}
 			})
 
 			t.replyContent(c, node.content, node.pictures, md)

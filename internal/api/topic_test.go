@@ -271,3 +271,55 @@ func TestTopicNodePagePostersEmptyName(t *testing.T) {
 		t.Fatal("expected an error for an empty node name")
 	}
 }
+
+func TestTopicByMember(t *testing.T) {
+	var path, username string
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		username = r.URL.Query().Get("username")
+		writeJSON(t, w, http.StatusOK, []TopicInfo{
+			{
+				ID:      1133733,
+				Title:   "best speech model",
+				Replies: 3,
+				Member:  &MemberInfo{ID: 630531, Username: "pdxjun"},
+				Node:    &NodeInfo{ID: 12, Name: "qna", Title: "问与答"},
+			},
+			{ID: 1078902, Title: "follow invite"},
+		})
+	})
+
+	topics, err := NewTopic(client).ByMember("pdxjun")
+	if err != nil {
+		t.Fatalf("ByMember: %v", err)
+	}
+	if path != "/topics/show.json" {
+		t.Errorf("path = %q, want /topics/show.json", path)
+	}
+	if username != "pdxjun" {
+		t.Errorf("username = %q, want pdxjun", username)
+	}
+	if len(topics) != 2 || topics[0].ID != 1133733 || topics[1].Title != "follow invite" {
+		t.Errorf("unexpected topics: %+v", topics)
+	}
+	if topics[0].Node == nil || topics[0].Node.Name != "qna" {
+		t.Errorf("unexpected node: %+v", topics[0].Node)
+	}
+}
+
+func TestTopicByMemberRejectsEmptyName(t *testing.T) {
+	if _, err := NewTopic(&Client{}).ByMember(""); err == nil {
+		t.Fatal("expected an error for an empty member name")
+	}
+}
+
+func TestTopicByMemberAPIError(t *testing.T) {
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusNotFound)
+	})
+
+	_, err := NewTopic(client).ByMember("nobody")
+	if err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("err = %v, want an error with status 404", err)
+	}
+}

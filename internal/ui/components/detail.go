@@ -21,6 +21,16 @@ func (v *View) Detail(c *ui.Context) {
 	t := c.Theme()
 
 	switch v.Nav {
+	case "my-topics":
+		// This page fills the column to its bottom edge, like the node
+		// detail: no bottom padding, so the card runs to the window's edge
+		// and only its top corners stay round.
+		ui.Column(c).Grow(1).FillHeight().
+			Padding(20, 20, 0, 20).
+			Background(t.Surface).
+			Children(func() {
+				v.memberTopicsPanel(c)
+			})
 	case "profile", "settings":
 		ui.Scroll(c).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().Padding(20).Gap(14).Background(t.Surface).Children(func() {
@@ -406,8 +416,8 @@ func (v *View) profilePanel(c *ui.Context) {
 				return
 			}
 
-			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-				v.userAvatar(c)
+			ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
+				v.userAvatar(c, 72)
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, user.Username).FontSize(22).FontWeight(700).TextColor(t.Text)
@@ -433,6 +443,240 @@ func (v *View) profilePanel(c *ui.Context) {
 			ui.Text(c, "Biography").FontSize(11).FontWeight(600).TextColor(t.TextMuted)
 			ui.Text(c, profileBio(user)).FontSize(13).TextColor(t.Text)
 		})
+}
+
+// memberTopicsPageSize is how many rows one page holds. The legacy endpoint
+// returns the whole batch at once, so the paging happens here.
+const memberTopicsPageSize = 20
+
+// memberTopicsPageRange returns the slice bounds of one page and the number
+// of pages, clamping a page that no longer exists after a refresh.
+func memberTopicsPageRange(total, page int) (start, end, pages, current int) {
+	pages = (total + memberTopicsPageSize - 1) / memberTopicsPageSize
+	if pages < 1 {
+		pages = 1
+	}
+	current = min(max(page, 1), pages)
+	start = (current - 1) * memberTopicsPageSize
+	end = min(start+memberTopicsPageSize, total)
+	return
+}
+
+// memberTopicsPanel lists the topics the account created, newest first, as
+// the sidebar's "我的主题" page. The card fills the column: the list scrolls
+// inside it and the pager stays at its bottom edge.
+func (v *View) memberTopicsPanel(c *ui.Context) {
+	t := c.Theme()
+	topics, loading, loadErr := v.memberTopicsStatus()
+	user, userLoading, userErr := v.userStatus()
+	start, end, pages, page := memberTopicsPageRange(len(topics), v.memberTopicsPage)
+
+	ui.Column(c).FillWidth().FillHeight().Grow(1).
+		Padding(24).
+		Radius(12, 12, 0, 0).
+		Background(t.Background).
+		Border(1, t.Border.Alpha(0.4)).
+		Gap(14).
+		Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "我的主题").FontSize(20).FontWeight(700).TextColor(t.Text)
+				if len(topics) > 0 {
+					ui.Box(c).Padding(1, 8).Radius(999).
+						Background(t.Accent.Alpha(0.12)).
+						Children(func() {
+							ui.Text(c, fmt.Sprintf("%d 个", len(topics))).FontSize(10).
+								TextColor(t.Accent)
+						})
+				}
+				ui.Spacer(c)
+
+				refreshLabel := "刷新"
+				if loading {
+					refreshLabel = "刷新中…"
+				}
+				refresh := ui.ButtonBase(c).Label("刷新我的主题").
+					Padding(5, 10).
+					Radius(6).
+					Background(t.Background).
+					Border(1, t.Border.Alpha(0.4)).
+					Cursor(ui.CursorPointer)
+				if refresh.Hovered() {
+					refresh.Background(t.Surface)
+				}
+				refresh.Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Icon(c, icons.Refresh).FontSize(11).TextColor(t.TextMuted)
+						ui.Text(c, refreshLabel).FontSize(11).TextColor(t.Text)
+					})
+				})
+				refresh.OnClick(func() { v.retryMemberTopics() })
+			})
+
+			ui.Text(c, "你在 V2EX 发布过的主题，按发布时间从新到旧排列。").
+				FontSize(11).TextColor(t.TextMuted)
+
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
+
+			// The list needs the member name, which only the profile carries.
+			if user == nil {
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(10).Children(func() {
+					if userErr != "" && !userLoading {
+						ui.Text(c, "获取账号资料失败，请检查 Token 和网络。").FontSize(12).
+							TextColor(t.TextMuted)
+						ui.ButtonBase(c).Label("重新获取账号资料").
+							Padding(5, 12).
+							Radius(6).
+							Border(1, t.Border.Alpha(0.4)).
+							Children(func() {
+								ui.Text(c, "重新获取").FontSize(12).TextColor(t.Text)
+							}).
+							OnClick(func() {
+								v.retryUser()
+								v.retryMemberTopics()
+							})
+						return
+					}
+					ui.Text(c, "正在获取账号资料…").FontSize(12).TextColor(t.TextMuted)
+				})
+				return
+			}
+
+			switch {
+			case len(topics) > 0:
+				ui.Scroll(c).FillWidth().Grow(1).Children(func() {
+					ui.Column(c).FillWidth().Children(func() {
+						for i := start; i < end; i++ {
+							v.memberTopicRow(c, topics[i])
+							if i < end-1 {
+								ui.Box(c).FillWidth().Height(1).
+									Background(t.Border.Alpha(0.12))
+							}
+						}
+					})
+				})
+			case loading:
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(8).Children(func() {
+					ui.Spinner(c).Label("正在加载我的主题")
+					ui.Text(c, "正在加载我的主题…").FontSize(12).TextColor(t.TextMuted)
+				})
+			case loadErr != "":
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(10).Children(func() {
+					ui.Text(c, loadErr+"。").FontSize(12).TextColor(t.TextMuted)
+					ui.ButtonBase(c).Label("重新加载我的主题").
+						Padding(5, 12).
+						Radius(6).
+						Border(1, t.Border.Alpha(0.4)).
+						Children(func() {
+							ui.Text(c, "重新加载").FontSize(12).TextColor(t.Text)
+						}).
+						OnClick(func() { v.retryMemberTopics() })
+				})
+			default:
+				ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
+					ui.Text(c, "你还没有在 V2EX 发布过主题。").FontSize(12).
+						TextColor(t.TextMuted)
+				})
+			}
+
+			if pages > 1 {
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, fmt.Sprintf("第 %d / %d 页 · 共 %d 个", page, pages, len(topics))).
+						FontSize(11).TextColor(t.TextMuted)
+					ui.Spacer(c)
+					v.memberTopicsPageButton(c, "上一页", page > 1, func() {
+						v.memberTopicsPage = page - 1
+						v.invalidate()
+					})
+					v.memberTopicsPageButton(c, "下一页", page < pages, func() {
+						v.memberTopicsPage = page + 1
+						v.invalidate()
+					})
+				})
+			}
+		})
+}
+
+// memberTopicsPageButton draws one pager button, faded while the page it
+// leads to does not exist.
+func (v *View) memberTopicsPageButton(c *ui.Context, label string, enabled bool, onClick func()) {
+	t := c.Theme()
+	color := t.Text
+	if !enabled {
+		color = t.TextMuted.Alpha(0.6)
+	}
+
+	btn := ui.ButtonBase(c).Label(label).
+		Padding(5, 12).
+		Radius(6).
+		Background(t.Background).
+		Border(1, t.Border.Alpha(0.4))
+	if enabled {
+		btn.Cursor(ui.CursorPointer)
+		if btn.Hovered() {
+			btn.Background(t.Surface)
+		}
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(color)
+	})
+	if enabled {
+		btn.OnClick(onClick)
+	}
+}
+
+// memberTopicRow is one topic the account created: its node, its age, its
+// reply count, then the title and the last replier.
+func (v *View) memberTopicRow(c *ui.Context, topic api.TopicInfo) {
+	t := c.Theme()
+
+	row := ui.ButtonBase(c).FillWidth().
+		Padding(8, 6).
+		Radius(8).
+		Gap(10).
+		AlignItems(ui.Start).
+		Cursor(ui.CursorPointer)
+	if row.Hovered() {
+		row.Background(t.Surface)
+	}
+
+	row.Children(func() {
+		ui.Box(c).Size(26, 26).Radius(7).
+			Background(t.Surface).Center().
+			Children(func() {
+				ui.Icon(c, icons.Topics).FontSize(13).TextColor(t.Accent)
+			})
+
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				if topic.Node != nil && topic.Node.Name != "" {
+					ui.Box(c).Padding(1, 7).Radius(999).
+						Background(t.Surface).
+						Children(func() {
+							ui.Text(c, topic.Node.Name).FontSize(10).
+								TextColor(t.Accent)
+						})
+				}
+				ui.Text(c, timeAgo(topic.Created)).FontSize(11).
+					TextColor(t.TextMuted).SingleLine()
+				ui.Spacer(c)
+				ui.Text(c, fmt.Sprintf("%d 回复", topic.Replies)).FontSize(10).
+					TextColor(t.TextMuted).SingleLine()
+			})
+
+			ui.Text(c, topic.Title).FontSize(13).FontWeight(600).
+				TextColor(t.Text).MaxLines(2)
+
+			if topic.LastReplyBy != "" {
+				ui.Text(c, "最后回复 "+topic.LastReplyBy).FontSize(11).
+					TextColor(t.TextMuted).SingleLine()
+			}
+		})
+	})
+
+	row.OnClick(func() {
+		OpenTopicWindow(v, topic)
+	})
 }
 
 // profileInfo lists the fields the member endpoint returns, skipping the

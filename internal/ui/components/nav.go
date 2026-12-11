@@ -1,7 +1,10 @@
 package components
 
 import (
+	"strings"
+
 	"mygo_demo/assets/img"
+	"mygo_demo/internal/api"
 	"mygo_demo/internal/ui/components/icons"
 
 	"github.com/egoist/mygo"
@@ -44,33 +47,132 @@ func (v *View) NavComments(c *ui.Context) {
 			// 	v.invalidate()
 			// })
 
-			ui.ButtonBase(c).Label("账户").Size(28, 28).Radius(999).
-				Children(func() {
-					v.userAvatar(c)
-				}).
-				OnClick(func() {
-					v.setNav("profile")
-					v.invalidate()
+			var account ui.Element
+			account = ui.ButtonBase(c).Label("账户资料").Size(38, 38).Radius(999).
+				Cursor(ui.CursorPointer).
+				Tooltip("账户资料").
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					if account.Hovered() {
+						p.Fill(r, t.SurfaceHover, 999)
+					}
 				})
+			account.Children(func() {
+				v.userAvatar(c, 30)
+			})
+			account.OnClick(func() {
+				v.setNav("profile")
+				v.invalidate()
+			})
 
 			windowControls(c, v.Win)
 		})
 }
 
-// userAvatar shows the account's picture, or its initials until the
-// download finishes.
-func (v *View) userAvatar(c *ui.Context) {
+// userAvatar shows the account's picture at size DIPs across, ringed with
+// the accent: the header draws it small, the profile large enough to be
+// looked at.
+func (v *View) userAvatar(c *ui.Context, size float32) {
 	user := v.loadUser()
 	if user == nil {
-		ui.Avatar(c, "V2EX", nil).Size(28, 28)
+		avatarDisc(c, "V2EX", nil, size)
 		return
+	}
+	avatarDisc(c, user.Username, v.nodeAvatarBitmap(v.ProxyURL, profileAvatarURL(user, size)), size)
+}
+
+// profileAvatarURL picks the size of the account's picture that covers a
+// disc size DIPs wide, so a large one is not a small picture blown up.
+func profileAvatarURL(user *api.ProfileResult, size float32) string {
+	switch {
+	case size >= 96 && user.AvatarXXLarge != "":
+		return user.AvatarXXLarge
+	case size >= 64 && user.AvatarXLarge != "":
+		return user.AvatarXLarge
+	case size >= 44 && user.AvatarLarge != "":
+		return user.AvatarLarge
+	case user.AvatarNormal != "":
+		return user.AvatarNormal
+	}
+	return user.AvatarMini
+}
+
+// avatarDisc draws one round picture and nothing else: no accent hoop, only
+// a hairline of the border colour so a dark photograph still reads as a disc
+// against a dark surface. Until the picture arrives, the disc is the name's
+// initials on a duotone of its own, so a slow download shows a picture
+// rather than a hole.
+func avatarDisc(c *ui.Context, name string, img *ui.Bitmap, size float32) {
+	t := c.Theme()
+	edge := float32(1)
+
+	// The edge is part of the disc, border-box, so it never grows the
+	// avatar past the size its caller reserved for it.
+	frame := ui.Box(c).Size(size, size).
+		Radius(999).
+		Border(edge, t.Border.Alpha(0.6))
+	if size >= 56 {
+		// A picture the page leads with may lift off the page a little; a
+		// 28px one in the header would only look smudged.
+		frame = frame.Shadow(0, 5, 16, 0, ui.RGBA(0, 0, 0, 0.18))
 	}
 
-	if img := v.nodeAvatarBitmap(v.ProxyURL, user.AvatarNormal); img != nil {
-		ui.Avatar(c, user.Username, img).Size(28, 28)
-		return
+	inner := size - 2*edge
+	frame.Children(func() {
+		disc := ui.Box(c).Size(inner, inner).Radius(999).Clip()
+		disc.Children(func() {
+			if img != nil {
+				ui.Image(c, img).Fit(ui.Cover).Size(inner, inner)
+				return
+			}
+			from, to := avatarTint(name)
+			ui.Box(c).Size(inner, inner).Radius(999).Center().
+				LinearGradient(ui.LinearGradient{From: from, To: to, Angle: 135}).
+				Children(func() {
+					ui.Text(c, avatarInitials(name)).
+						FontSize(size * 0.38).
+						FontWeight(600).
+						TextColor(ui.RGBA(255, 255, 255, 0.94))
+				})
+		})
+	})
+}
+
+// avatarInitials is what a disc without a picture shows: the first letter
+// of the name, or of its first and last words.
+func avatarInitials(name string) string {
+	fields := strings.Fields(name)
+	switch len(fields) {
+	case 0:
+		return "?"
+	case 1:
+		first := []rune(fields[0])
+		return strings.ToUpper(string(first[0]))
 	}
-	ui.Avatar(c, user.Username, nil).Size(28, 28)
+	first := []rune(fields[0])
+	last := []rune(fields[len(fields)-1])
+	return strings.ToUpper(string(first[0]) + string(last[0]))
+}
+
+// avatarTints are the duotones a disc without a picture wears, chosen by
+// the name so that it keeps the same one between runs.
+var avatarTints = [][2]ui.Color{
+	{ui.Hex("#4C6EF5"), ui.Hex("#9F6BEA")},
+	{ui.Hex("#2FA37F"), ui.Hex("#57C4A0")},
+	{ui.Hex("#D9646E"), ui.Hex("#E89A5C")},
+	{ui.Hex("#6E63DB"), ui.Hex("#B36BD5")},
+	{ui.Hex("#3E8BC4"), ui.Hex("#55C0B8")},
+	{ui.Hex("#C97A4B"), ui.Hex("#DFB05A")},
+}
+
+// avatarTint returns the duotone of name, hashing it the way the initials
+// do not have to.
+func avatarTint(name string) (ui.Color, ui.Color) {
+	h := uint32(2166136261)
+	for i := 0; i < len(name); i++ {
+		h = (h ^ uint32(name[i])) * 16777619
+	}
+	tint := avatarTints[h%uint32(len(avatarTints))]
+	return tint[0], tint[1]
 }
 
 // windowControls draws the minimize, maximize and close buttons a window

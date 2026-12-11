@@ -45,6 +45,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 			v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, true)
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
 			v.navItem(c, "profile", "我的资料", icons.User, "", false, true)
+			v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, true)
 			v.navItem(c, "settings", "系统设置", icons.Gear, "", false, true)
 			return
 		}
@@ -63,6 +64,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 			Margin(6, 6, 4, 4)
 
 		v.navItem(c, "profile", "我的资料", icons.User, "", false, false)
+		v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, false)
 		v.navItem(c, "settings", "系统设置", icons.Gear, "", false, false)
 	})
 }
