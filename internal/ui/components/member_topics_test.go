@@ -32,9 +32,9 @@ func TestResetMemberTopics(t *testing.T) {
 func TestMemberTopicsPanelRenders(t *testing.T) {
 	render := func(v *View, width int) *image.RGBA {
 		return ui.Render(func(c *ui.Context) {
-			// The page sits in the detail column, whose bottom padding is
-			// zero so the card can run to the window's edge.
-			ui.Column(c).Fill().Padding(20, 20, 0, 20).Background(c.Theme().Surface).Children(func() {
+			// The page sits in the detail column, whose right and bottom
+			// padding are zero so the card can run to the window's edge.
+			ui.Column(c).Fill().Padding(20, 0, 0, 20).Background(c.Theme().Surface).Children(func() {
 				v.memberTopicsPanel(c)
 			})
 		}, width, 900, 1)

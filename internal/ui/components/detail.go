@@ -22,11 +22,11 @@ func (v *View) Detail(c *ui.Context) {
 
 	switch v.Nav {
 	case "my-topics":
-		// This page fills the column to its bottom edge, like the node
-		// detail: no bottom padding, so the card runs to the window's edge
-		// and only its top corners stay round.
+		// This page fills the column to its right and bottom edges, like
+		// the node detail: no right or bottom padding, so the card runs to
+		// the window's edge with square corners.
 		ui.Column(c).Grow(1).FillHeight().
-			Padding(20, 20, 0, 20).
+			Padding(20, 0, 0, 20).
 			Background(t.Surface).
 			Children(func() {
 				v.memberTopicsPanel(c)
@@ -54,9 +54,10 @@ func (v *View) Detail(c *ui.Context) {
 	default:
 		// The node detail fills the column instead of scrolling as a whole:
 		// its header keeps its size and the topic list takes the rest. No
-		// bottom padding, so the list runs to the window's edge.
+		// right or bottom padding, so the card runs to the window's edge and
+		// the list's scrollbar sits in its right gutter.
 		ui.Column(c).Grow(1).FillHeight().
-			Padding(20, 20, 0, 20).
+			Padding(20, 0, 0, 20).
 			Gap(14).
 			Background(t.Surface).
 			Children(func() {
@@ -75,7 +76,6 @@ func (v *View) nodePanelPlaceholder(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Grow(1).
 		Padding(16).
-		Radius(12, 12, 0, 0).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
 		Center().
@@ -107,41 +107,48 @@ func (v *View) nodeDetail(c *ui.Context, n api.AllNodeInfo) {
 	topics, authors, loading, loadErr := list.snapshot()
 
 	ui.Column(c).FillWidth().Grow(1).
-		Padding(16).
-		Radius(12, 12, 0, 0).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
-		Gap(12).
 		Children(func() {
-			v.nodeHeader(c, n)
+			// The overview keeps the card's inset; the list below spans the
+			// whole card so its scrollbar can sit at the card's right edge.
+			ui.Column(c).FillWidth().Padding(16, 16, 0, 16).Gap(12).Children(func() {
+				v.nodeHeader(c, n)
 
-			if header := plainText(n.Header); header != "" {
-				ui.Text(c, header).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
-			}
+				if header := plainText(n.Header); header != "" {
+					ui.Text(c, header).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
+				}
 
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-				v.statChip(c, icons.Topics, "主题总数", formatNumber(n.Topics))
-				v.statChip(c, icons.Star, "收藏人数", formatNumber(n.Stars))
-				v.statChip(c, icons.Nodes, "节点分类", nodeCategory(n))
-			})
+				ui.Row(c).FillWidth().Wrap().Justify(ui.SpaceBetween).Gap(8).Children(func() {
+					v.statChip(c, icons.Topics, "主题总数", formatNumber(n.Topics))
+					v.statChip(c, icons.Star, "收藏人数", formatNumber(n.Stars))
+					v.statChip(c, icons.Nodes, "节点分类", nodeCategory(n))
+				})
 
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "最新主题").FontSize(13).FontWeight(600).
-					TextColor(t.Text).Grow(1)
-				ui.Text(c, "来自 "+n.Name).FontSize(11).
-					TextColor(t.TextMuted)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "最新主题").FontSize(13).FontWeight(600).
+						TextColor(t.Text).Grow(1)
+					ui.Text(c, "来自 "+n.Name).FontSize(11).
+						TextColor(t.TextMuted)
+				})
 			})
 
 			if len(topics) == 0 {
-				v.topicListPlaceholder(c, loading, loadErr)
+				ui.Column(c).FillWidth().Grow(1).Padding(12, 16, 16, 16).Children(func() {
+					v.topicListPlaceholder(c, loading, loadErr)
+				})
 				return
 			}
 
+			// The bar stays in the card's right gutter, a few DIPs clear of
+			// the window edge, so it is easy to grab without hugging the
+			// resize border.
 			ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&v.TopicScroll).
+				ScrollbarInsets(0, 4, 0, 0).
 				Children(func() {
-					ui.Column(c).FillWidth().Padding(0, 12, 8, 0).
+					ui.Column(c).FillWidth().Padding(12, 16, 8, 16).
 						Children(func() {
 							for i, topic := range topics {
 								v.topicRow(c, topic, authors[topic.ID])
@@ -327,13 +334,15 @@ func (v *View) topicRow(c *ui.Context, topic api.TopicInfo, author *api.MemberIn
 						})
 				})
 
-				ui.Text(c, topic.Title).FontSize(13).FontWeight(600).
-					TextColor(t.Text).MaxLines(2)
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+					ui.Text(c, topic.Title).FontSize(13).FontWeight(600).
+						TextColor(t.Text).MaxLines(2).Grow(1)
 
-				if topic.LastReplyBy != "" {
-					ui.Text(c, "最后回复 "+topic.LastReplyBy).FontSize(11).
-						TextColor(t.TextMuted).SingleLine()
-				}
+					if topic.LastReplyBy != "" {
+						ui.Text(c, "最后回复 "+topic.LastReplyBy).FontSize(11).
+							TextColor(t.TextMuted).SingleLine()
+					}
+				})
 			})
 		}).
 		OnClick(func() {
@@ -468,7 +477,6 @@ func (v *View) memberTopicsPanel(c *ui.Context) {
 
 	ui.Column(c).FillWidth().FillHeight().Grow(1).
 		Padding(24).
-		Radius(12, 12, 0, 0).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
 		Gap(14).
