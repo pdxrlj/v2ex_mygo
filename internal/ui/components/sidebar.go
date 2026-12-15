@@ -11,7 +11,7 @@ import (
 func (v *View) NavSidebar(c *ui.Context) {
 	t := c.Theme()
 	width, _ := c.Size()
-	compact := width < 1080
+	compact := width < navRailBreak
 
 	// The counts come from the same sources as the filters: the whole node
 	// listing for "节点列表" and the local favorites table for "收藏节点".
@@ -26,15 +26,22 @@ func (v *View) NavSidebar(c *ui.Context) {
 	if n, err := v.SubscriptionsRepo.Count(); err == nil && n > 0 {
 		subscriptionCount = formatNumber(n)
 	}
+	// A found update gets a mark on 系统设置, where the install button is,
+	// so it is not only announced by a toast that can be missed.
+	updateMark := ""
+	if v.hasUpdate() {
+		updateMark = "新"
+	}
 
 	sidebar := ui.Column(c).FillHeight().
 		Background(t.Surface).
 		BorderWidth(0, 1, 0, 0).
 		BorderLinearGradient(fadeDivider(t))
+	sidebar.Width(navRailWidth(width))
 	if compact {
-		sidebar.Width(64).Padding(6).Gap(4)
+		sidebar.Padding(6).Gap(4)
 	} else {
-		sidebar.Width(220).Padding(10, 8)
+		sidebar.Padding(10, 8)
 	}
 
 	sidebar.Children(func() {
@@ -46,7 +53,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
 			v.navItem(c, "profile", "我的资料", icons.User, "", false, true)
 			v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, true)
-			v.navItem(c, "settings", "系统设置", icons.Gear, "", false, true)
+			v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", true)
 			return
 		}
 
@@ -65,7 +72,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 
 		v.navItem(c, "profile", "我的资料", icons.User, "", false, false)
 		v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, false)
-		v.navItem(c, "settings", "系统设置", icons.Gear, "", false, false)
+		v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", false)
 	})
 }
 

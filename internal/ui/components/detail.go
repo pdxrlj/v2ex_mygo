@@ -174,19 +174,14 @@ func (v *View) nodeDetail(c *ui.Context, n api.AllNodeInfo) {
 }
 
 // topicListPlaceholder fills the list area while the first page is in
-// flight: a turning spinner over skeleton rows, the pattern Linear and
-// GitHub use to keep the list's shape while data arrives.
+// flight: skeleton rows in the shape of the list keep its height while the
+// data arrives. That it is loading is said once, by the bar over the top of
+// the window, rather than again here.
 func (v *View) topicListPlaceholder(c *ui.Context, loading bool, loadErr string) {
 	t := c.Theme()
 	switch {
 	case loading:
 		ui.Column(c).FillWidth().Grow(1).Gap(14).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).
-				Children(func() {
-					ui.Spinner(c).Label("正在加载主题")
-					ui.Text(c, "正在加载最新主题…").FontSize(12).
-						TextColor(t.TextMuted)
-				})
 			for range 3 {
 				v.topicSkeleton(c)
 			}
@@ -813,7 +808,7 @@ func (v *View) settingsPanel(c *ui.Context) {
 		Gap(14).
 		Children(func() {
 			ui.Text(c, "系统设置").FontSize(20).FontWeight(700).TextColor(t.Text)
-			ui.Text(c, "Token、网页登录、代理、通知与本地数据设置。").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "Token、网页登录、代理、通知、更新与本地数据设置。").FontSize(12).TextColor(t.TextMuted)
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 
 			v.tokenSettingRow(c)
@@ -821,6 +816,7 @@ func (v *View) settingsPanel(c *ui.Context) {
 			v.proxySettingRow(c)
 			v.notificationPollSettingRow(c)
 			v.subscriptionSettingRow(c)
+			v.updateSettingCard(c)
 			v.settingRow(c, "节点缓存", v.nodeCacheSummary())
 			v.settingRow(c, "外观", themeName())
 		})

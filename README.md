@@ -1,6 +1,6 @@
 # V2EX Desktop
 
-一个面向 Windows 的 V2EX 桌面客户端，使用 Go + [MyGo](https://github.com/egoist/mygo) 原生 UI 编写。绿色版，无需安装，支持深色/浅色外观。
+一个面向 Windows 的 V2EX 桌面客户端，使用 Go + [MyGo](https://github.com/egoist/mygo) 原生 UI 编写。提供安装版与绿色版，支持深色/浅色外观。
 
 [![Release](https://img.shields.io/github/v/release/pdxrlj/v2ex_mygo?label=release)](https://github.com/pdxrlj/v2ex_mygo/releases/latest)
 
@@ -18,17 +18,25 @@
 - 查看节点最新主题，滚动自动加载下一页
 - 独立窗口阅读主题正文与全部回复，支持图片显示、Base64 解析、`@` 回复分组
 - 主题窗口左右两栏可拖动中间分隔线调整宽度，比例会记住
+- 主窗口的列表栏与详情栏之间同样可拖动分隔把手调宽（双击复位），宽度会记住
+- 列表、主题、搜索等正在加载时，窗口顶边一条细进度线从左填到右，面板只保留骨架占位
 - 网页登录后可在主题页左下角直接发表评论，并可用「表情」插入 Emoji
 - 消息通知：V2EX 站内提醒（回复你、@ 你、感谢你等），带未读角标
 - 订阅主题：最多 5 个，有新回复时右下角弹窗提醒
 - 网页登录后可签到、查看金币余额，并支持每日自动签到
 - 侧栏「我的主题」列出自己发布过的全部主题，超过一页自动分页，点击直接阅读
 - 系统托盘：关闭主窗口后继续在后台运行
+- 应用内检查更新：启动时自动查询 GitHub 新版本，设置页可手动检查，下载校验后一键重启生效
 - 深色/浅色外观、代理设置、本地缓存
 
 ## 下载与运行
 
-1. 打开 [Releases](https://github.com/pdxrlj/v2ex_mygo/releases/latest)，下载最新的 `v2ex_mygo.exe`（Windows 10/11 x64）。
+1. 打开 [Releases](https://github.com/pdxrlj/v2ex_mygo/releases/latest)，任选一种：
+   - 安装版：下载 `v2ex-mygo-setup-<版本>-amd64.exe`，双击安装。
+   - 绿色版：下载 `v2ex-mygo-<版本>-windows-amd64.tar.gz`，解压后运行 `V2EX.exe`。
+   - 命令行：在 PowerShell 里运行
+     `irm https://github.com/pdxrlj/v2ex_mygo/releases/latest/download/install.ps1 | iex`，
+     自动安装最新正式版。
 2. 在 [V2EX → 设置 → Token](https://v2ex.com/settings/tokens) 创建一个 Personal Access Token。
 3. 配置 Token，任选一种：
    - 在 exe 同目录新建 `.env`：
@@ -40,7 +48,7 @@
    - 设置系统环境变量 `V2EX_TOKEN`
    - 启动后在「系统设置 → Personal Access Token」中粘贴并点「应用」
 4. 配置代理：默认使用 `http://127.0.0.1:7890`，可在「系统设置 → 代理地址」中修改；留空表示直连。
-5. 双击 `v2ex_mygo.exe` 运行。
+5. 运行 `V2EX.exe`：安装版从开始菜单打开，绿色版双击解压目录里的文件。
 
 > 网页登录/签到功能需要系统安装 WebView2 Runtime；正常安装过 Edge 的 Windows 10/11 一般已自带。
 
@@ -87,6 +95,14 @@
 4. 需要每天自动领取奖励时，打开「每日自动签到」
 
 登录 Cookie 使用 Windows DPAPI 加密后保存在本机，只有当前 Windows 用户能解密。网页登录与 Token 是两套独立的登录方式，余额来自网页登录的账号。
+
+### 软件更新
+
+1. 应用每次启动会自动检查一次新版本；也可以打开「系统设置 → 软件更新」点「检查更新」。
+2. 发现新版本后会显示版本号、发布时间与更新说明，点「下载并安装」。
+3. 下载完成后点「立即重启」，新版本会在重启后生效。
+4. 更新包带 Ed25519 签名，只接受本应用签发的文件；校验不通过不会安装。
+5. 开发版或安装目录不可写时会改为给出发布页链接，手动下载覆盖即可。
 
 ### 系统托盘
 

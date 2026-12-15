@@ -7,7 +7,12 @@
 mygo.db
 cache.db
 
+# Update signing key: the private half must never be committed
+mygo-update.key
+mygo-update.pub
+
 # Build output
+/dist/
 /bin/
 mygo_demo
 *.exe

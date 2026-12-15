@@ -52,6 +52,10 @@ const SubscriptionPollIntervalKey = "subscription_poll_interval"
 // position: the percentage of the width the topic pane takes.
 const TopicSplitKey = "topic_split"
 
+// ListWidthKey is the setting that holds the main window's middle column
+// width, in DIPs, which the divider between it and the detail drags.
+const ListWidthKey = "node_list_width"
+
 // Settings is the repository of the app's small key-value settings.
 type Settings struct {
 	db *sql.DB

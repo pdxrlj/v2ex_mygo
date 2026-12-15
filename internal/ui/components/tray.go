@@ -86,3 +86,16 @@ func quitFromTray() {
 	}
 	mygo.App.Quit()
 }
+
+// relaunchApp restarts the app, as installing an update asks. The main
+// window's close button only hides it, and a quit its handler prevents
+// cancels Relaunch too, so the tray's quit path is marked first: the window
+// closes for real and the new executable starts.
+func relaunchApp() {
+	trayQuitting = true
+	if appTray != nil {
+		appTray.Destroy()
+		appTray = nil
+	}
+	mygo.App.Relaunch()
+}

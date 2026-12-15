@@ -46,6 +46,9 @@ type topicSearchState struct {
 	loading bool
 	more    bool
 	err     string
+	// errMore marks that the error belongs to a page after the first, so
+	// the rows of the last page stand and the tail offers a retry.
+	errMore bool
 	// generation invalidates an answer that arrives after a newer search
 	// started, so stale rows never replace fresh ones.
 	generation int
@@ -62,6 +65,7 @@ type topicSearchView struct {
 	loading bool
 	more    bool
 	err     string
+	errMore bool
 }
 
 // snapshot copies the search state for the frame to draw.
@@ -78,7 +82,16 @@ func (s *topicSearchState) snapshot() topicSearchView {
 		loading: s.loading,
 		more:    s.more,
 		err:     s.err,
+		errMore: s.errMore,
 	}
+}
+
+// busy reports whether a search is in flight, which the window's loading
+// bar shows.
+func (s *topicSearchState) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loading
 }
 
 // totals returns what the box shows without the rows themselves, which the
@@ -199,6 +212,7 @@ func (v *View) searchTopics(query string, page int, sort api.SearchSort, proxy s
 		state.more = false
 		if err != nil {
 			state.err = "搜索失败，请检查网络或代理设置"
+			state.errMore = page > 1
 			state.mu.Unlock()
 			v.invalidate()
 			return
@@ -217,6 +231,7 @@ func (v *View) searchTopics(query string, page int, sort api.SearchSort, proxy s
 		state.total = result.Total
 		state.page = page
 		state.err = ""
+		state.errMore = false
 		state.mu.Unlock()
 		v.invalidate()
 	}()
@@ -234,6 +249,7 @@ func (v *View) resetTopicSearch() {
 	state.loading = false
 	state.more = false
 	state.err = ""
+	state.errMore = false
 	state.mu.Unlock()
 	v.invalidate()
 }
@@ -336,7 +352,7 @@ func (v *View) nodeNameByID(id int) string {
 func (v *View) searchArea(c *ui.Context) {
 	t := c.Theme()
 
-	ui.Column(c).FillWidth().Padding(14, 12).Gap(9).Children(func() {
+	ui.Column(c).FillWidth().Padding(14, nodeListGutter, 14, nodeListInset).Gap(9).Children(func() {
 		v.searchBox(c)
 
 		if v.topicMode() {
@@ -492,6 +508,12 @@ func (v *View) topicSearchPanel(c *ui.Context) {
 
 	v.topicSearchSort(c)
 
+	// A first-page search that failed keeps the rows of the last one, so
+	// the switch looked inert: say so above them and offer the retry.
+	if found.err != "" && !found.errMore {
+		v.topicSearchStaleError(c, found)
+	}
+
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(0, 8, 12, 8).Gap(2).Children(func() {
 			for _, row := range found.rows {
@@ -503,7 +525,7 @@ func (v *View) topicSearchPanel(c *ui.Context) {
 				ui.Row(c).FillWidth().Padding(8).Center().Children(func() {
 					ui.Spinner(c).Label("正在加载更多").Size(15, 15)
 				})
-			case found.err != "":
+			case found.errMore:
 				// The rows of the last page stand while the next one
 				// failed, so the failure shows at the tail.
 				ui.ButtonBase(c).Label("重试加载更多").
@@ -571,7 +593,44 @@ func (v *View) topicSearchSort(c *ui.Context) {
 			})
 		}
 
+		if found.loading {
+			ui.Spacer(c)
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+				ui.Spinner(c).Label("正在按新顺序搜索").Size(11, 11)
+				ui.Text(c, "搜索中…").FontSize(10).TextColor(t.TextMuted)
+			})
+		}
 	})
+}
+
+// topicSearchStaleError sits under the order switch when a first-page search
+// failed while older rows still show: without it the switch looks inert.
+func (v *View) topicSearchStaleError(c *ui.Context, found topicSearchView) {
+	t := c.Theme()
+
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).
+		Padding(5, 12).
+		Background(t.Danger.Alpha(0.08)).
+		Children(func() {
+			ui.Icon(c, icons.Info).FontSize(12).TextColor(t.Danger)
+			ui.Text(c, "搜索失败，下面仍是上一次的结果。").
+				FontSize(11).TextColor(t.Danger).Grow(1).MaxLines(2)
+
+			retry := ui.ButtonBase(c).Label("重试搜索").
+				Padding(3, 8).
+				Radius(5).
+				Border(1, t.Danger.Alpha(0.35)).
+				Cursor(ui.CursorPointer)
+			if retry.Hovered() {
+				retry.Background(t.Danger.Alpha(0.12))
+			}
+			retry.Children(func() {
+				ui.Text(c, "重试").FontSize(11).TextColor(t.Danger)
+			})
+			retry.OnClick(func() {
+				v.searchTopics(found.query, 1, found.sort, v.ProxyURL)
+			})
+		})
 }
 
 // topicSearchRow draws one result: the node and author it came from, its

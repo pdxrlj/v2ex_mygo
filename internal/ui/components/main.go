@@ -122,6 +122,14 @@ type View struct {
 	memberTopicsPage  int
 	memberTopicsEpoch int
 
+	// listWidth is the middle column's width in DIPs, which the divider
+	// between it and the detail drags. listSplitDragging marks a drag in
+	// progress, and listSplitSaved throttles the writes it makes.
+	listWidth         float32
+	listSplitDragging bool
+	listSplitDirty    bool
+	listSplitSaved    time.Time
+
 	// invalidateMu guards invalidateTimer, which coalesces the redraws that
 	// picture downloads request in bursts.
 	invalidateMu    sync.Mutex
@@ -203,6 +211,13 @@ type View struct {
 	nodesFetching bool
 	nodesLoaded   bool
 	nodesErr      string
+
+	// upd is the settings page's "software update" state, which updMu
+	// guards: checks and installs finish on background goroutines. updOnce
+	// starts the automatic check on the first frame.
+	updMu   sync.Mutex
+	upd     updateState
+	updOnce sync.Once
 }
 
 // nodeTopicList is one node's topic list and how much of it has loaded.
@@ -269,6 +284,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 		TokenInput:        client.Key,
 		TopicSort:         api.SearchByRelevance,
 		nodeLayout:        layout,
+		listWidth:         loadListWidth(settingsRepo),
 		notifSeenID:       notifSeen,
 		notifSeenSet:      notifSeenSet,
 		NotifPollEnabled:  pollEnabled,
@@ -303,6 +319,10 @@ func (v *View) Draw(c *ui.Context) {
 	v.notifOnce.Do(func() { go v.pollNotifications() })
 	v.webOnce.Do(func() { go v.autoSignInLoop() })
 	v.subOnce.Do(func() { go v.pollSubscriptions() })
+	// Ask GitHub for a newer version once at launch, so a user who never
+	// opens the settings page is still told; the check stays quiet when the
+	// app is up to date or the network is down.
+	v.updOnce.Do(func() { v.checkForUpdate(true) })
 	t := c.Theme()
 	ui.Column(c).Fill().Background(t.Surface).Children(func() {
 		v.NavComments(c)
@@ -311,11 +331,22 @@ func (v *View) Draw(c *ui.Context) {
 		// read as one edge.
 		ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
 
+		winW, _ := c.Size()
+		v.listWidth = clampListWidth(v.listWidth, winW)
+
+		var list ui.Element
 		ui.Row(c).FillWidth().Grow(1).AlignItems(ui.Stretch).Children(func() {
 			v.NavSidebar(c)
-			v.NodeList(c)
+			list = v.NodeList(c)
 			v.Detail(c)
 		})
+
+		// The grip goes over the columns, so it paints after them, and it
+		// hangs off the list column's own edge.
+		v.listSplitGrip(c, list)
+
+		// The loading bar goes over the header, so it paints last.
+		v.navLoadBar(c)
 	})
 }
 
@@ -613,6 +644,15 @@ func (v *View) memberTopicsStatus() ([]api.TopicInfo, bool, string) {
 		v.memberTopicsLoading, v.memberTopicsErr
 }
 
+// memberTopicsBusy starts the account's topics loading, as opening the page
+// does, and reports whether they are still on their way.
+func (v *View) memberTopicsBusy() bool {
+	v.startMemberTopicsFetch()
+	v.memberTopicsMu.Lock()
+	defer v.memberTopicsMu.Unlock()
+	return v.memberTopicsLoading
+}
+
 // startMemberTopicsFetch asks the legacy API for the account's topics once,
 // in the background, so opening the page does not wait for the network.
 func (v *View) startMemberTopicsFetch() {
@@ -711,6 +751,14 @@ func (v *View) nodeTopicList(nodeName string) *nodeTopicList {
 		go v.fetchNodeTopics(nodeName, list, 1, gen)
 	}
 	return list
+}
+
+// busy reports whether a page of this list is on its way, which the
+// window's loading bar shows.
+func (l *nodeTopicList) busy() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.loading
 }
 
 // refreshNodeTopics drops the cached topic list of nodeName and fetches its

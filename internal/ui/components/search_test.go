@@ -189,4 +189,48 @@ func TestTopicSearchPanelRenders(t *testing.T) {
 	if img := render(empty); img == nil {
 		t.Fatal("empty panel did not render")
 	}
+
+	// A first-page failure keeps the rows shown, with a retry under the
+	// order switch, so the switch does not look inert.
+	stale := &View{TopicQuery: "golang"}
+	stale.topicSearch = topicSearchState{
+		query: "golang",
+		sort:  api.SearchByNewest,
+		total: 120,
+		page:  1,
+		err:   "搜索失败，请检查网络或代理设置",
+		rows:  found.topicSearch.rows,
+	}
+	if img := render(stale); img == nil {
+		t.Fatal("stale results with an error did not render")
+	}
+
+	// A later page that failed keeps its retry at the tail instead.
+	tail := &View{TopicQuery: "golang"}
+	tail.topicSearch = topicSearchState{
+		query:   "golang",
+		sort:    api.SearchByRelevance,
+		total:   120,
+		page:    2,
+		err:     "搜索失败，请检查网络或代理设置",
+		errMore: true,
+		rows:    found.topicSearch.rows,
+	}
+	if img := render(tail); img == nil {
+		t.Fatal("failed later page did not render")
+	}
+
+	// A search in flight says so beside the order switch.
+	busy := &View{TopicQuery: "golang"}
+	busy.topicSearch = topicSearchState{
+		query:   "golang",
+		sort:    api.SearchByNewest,
+		total:   120,
+		page:    1,
+		loading: true,
+		rows:    found.topicSearch.rows,
+	}
+	if img := render(busy); img == nil {
+		t.Fatal("loading rerun did not render")
+	}
 }

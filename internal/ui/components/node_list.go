@@ -18,6 +18,14 @@ const (
 	pinnedMaxRows         = 4
 )
 
+// The node list's inner edges. The right one matches the detail column's
+// padding, so the divider that separates the two columns sits halfway
+// between the node cards and the topic panel instead of hugging the cards.
+const (
+	nodeListInset  float32 = 12
+	nodeListGutter float32 = 20
+)
+
 // pinnedSectionHeight is the height of the pinned list for n rows: up to
 // pinnedMaxRows of them, the rest scrolling inside it.
 func pinnedSectionHeight(n int) float32 {
@@ -31,9 +39,9 @@ func pinnedSectionHeight(n int) float32 {
 // NodeList draws the middle column: its search and filters, then the pinned
 // nodes and the rest, each list reorderable by dragging in the full view. A
 // topic search replaces the lists with its results.
-func (v *View) NodeList(c *ui.Context) {
+func (v *View) NodeList(c *ui.Context) ui.Element {
 	t := c.Theme()
-	ui.Column(c).Width(270).FillHeight().
+	list := ui.Column(c).Width(v.nodeListWidth()).FillHeight().
 		Background(t.Surface).
 		BorderWidth(0, 1, 0, 0).
 		BorderLinearGradient(fadeDivider(t)).
@@ -94,7 +102,7 @@ func (v *View) NodeList(c *ui.Context) {
 					v.nodeRow(c, rows.pinned[i])
 				}).FillWidth().
 					Height(pinnedSectionHeight(len(rows.pinned))).
-					Padding(0, 12).
+					Padding(0, nodeListGutter, 0, nodeListInset).
 					Gap(nodeRowGap)
 			}
 
@@ -102,11 +110,15 @@ func (v *View) NodeList(c *ui.Context) {
 				v.nodeListState(rows.normal, draggable)
 				ui.List(c, &v.NormalListState, len(rows.normal), func(i int) {
 					v.nodeRow(c, rows.normal[i])
-				}).FillWidth().Grow(1).Padding(10, 12).Gap(nodeRowGap)
+				}).FillWidth().Grow(1).
+					Padding(10, nodeListGutter, 10, nodeListInset).
+					Gap(nodeRowGap)
 			} else {
 				ui.Box(c).Grow(1)
 			}
 		})
+
+	return list
 }
 
 // pinListState wires the pinned list: its rows keep their identity by node
