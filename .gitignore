@@ -29,6 +29,7 @@ go.work.sum
 
 # Editors and operating systems
 .vscode/
+.workbuddy/
 .idea/
 .DS_Store
 Thumbs.db
