@@ -131,16 +131,7 @@ func (v *View) nodeDetail(c *ui.Context, n api.AllNodeInfo) {
 			// whole card so its scrollbar can sit at the card's right edge.
 			ui.Column(c).FillWidth().Padding(16, 16, 0, 16).Gap(12).Children(func() {
 				v.nodeHeader(c, n)
-
-				if header := plainText(n.Header); header != "" {
-					ui.Text(c, header).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
-				}
-
-				ui.Row(c).FillWidth().Wrap().Justify(ui.SpaceBetween).Gap(8).Children(func() {
-					v.statChip(c, icons.Topics, "主题总数", formatNumber(n.Topics))
-					v.statChip(c, icons.Star, "收藏人数", formatNumber(n.Stars))
-					v.statChip(c, icons.Nodes, "节点分类", nodeCategory(n))
-				})
+				v.nodeStats(c, n)
 
 				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 
@@ -233,22 +224,58 @@ func (v *View) topicSkeleton(c *ui.Context) {
 
 func (v *View) nodeHeader(c *ui.Context, n api.AllNodeInfo) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).
 		Children(func() {
-			ui.Box(c).Size(36, 36).Radius(8).
+			ui.Box(c).Size(40, 40).Radius(10).
 				Background(t.Accent.Alpha(0.12)).Center().
 				Children(func() {
-					ui.Icon(c, icons.Nodes).FontSize(18).TextColor(t.Accent)
+					ui.Icon(c, icons.Nodes).FontSize(19).TextColor(t.Accent)
 				})
 
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, n.Title).FontSize(16).FontWeight(700).
+			// The description sits right under the title, in the same
+			// column, so the eye reads from the name straight into what the
+			// node is about before the actions.
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, n.Title).FontSize(17).FontWeight(700).
 					TextColor(t.Text).SingleLine()
+				if header := plainText(n.Header); header != "" {
+					ui.Text(c, header).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
+				}
 			})
 
-			v.refreshButton(c, n)
-			v.favoriteButton(c, n)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				v.refreshButton(c, n)
+				v.favoriteButton(c, n)
+			})
 		})
+}
+
+// nodeStats is one quiet bar under the header with the node's three
+// figures as equal tiles, divided by hairlines, instead of three separate
+// pills drifting apart across a wide card.
+func (v *View) nodeStats(c *ui.Context, n api.AllNodeInfo) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().AlignItems(ui.Center).
+		Padding(9, 4).Radius(8).Background(t.Surface).
+		Children(func() {
+			v.nodeStat(c, icons.Topics, "主题总数", formatNumber(n.Topics))
+			ui.Box(c).Width(1).Height(16).Background(t.Border.Alpha(0.25))
+			v.nodeStat(c, icons.Star, "收藏人数", formatNumber(n.Stars))
+			ui.Box(c).Width(1).Height(16).Background(t.Border.Alpha(0.25))
+			v.nodeStat(c, icons.Nodes, "节点分类", nodeCategory(n))
+		})
+}
+
+// nodeStat is one tile of the stats bar: the icon and label sit inline
+// with the value, so the bar reads as one line of figures.
+func (v *View) nodeStat(c *ui.Context, icon *ui.SVG, label, value string) {
+	t := c.Theme()
+	ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Padding(0, 12).Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(t.Accent)
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, value).FontSize(12).FontWeight(600).
+			TextColor(t.Text).SingleLine()
+	})
 }
 
 // refreshButton drops the node's cached topics and loads them again from the
@@ -393,20 +420,6 @@ func nodeCategory(n api.AllNodeInfo) string {
 }
 
 // statChip is one compact figure of the node card.
-func (v *View) statChip(c *ui.Context, icon *ui.SVG, label, value string) {
-	t := c.Theme()
-	ui.Row(c).Gap(5).AlignItems(ui.Center).
-		Padding(4, 9).
-		Radius(999).
-		Background(t.Surface).
-		Children(func() {
-			ui.Icon(c, icon).FontSize(11).TextColor(t.Accent)
-			ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
-			ui.Text(c, value).FontSize(11).FontWeight(600).
-				TextColor(t.Text).SingleLine()
-		})
-}
-
 func (v *View) profilePanel(c *ui.Context) {
 	t := c.Theme()
 	user, loading, loadErr := v.userStatus()

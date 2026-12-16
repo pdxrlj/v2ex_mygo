@@ -9,9 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// TestNodeDetailStatsFillWidth checks that the node's three stat chips spread
-// across the card instead of bunching on the left, leaving the right half of
-// the row empty.
+// TestNodeDetailStatsFillWidth checks that the stats bar spans the card to
+// its right edge rather than leaving the right side empty.
 func TestNodeDetailStatsFillWidth(t *testing.T) {
 	v := &View{nodeTopics: map[string]*nodeTopicList{
 		"qna": {loaded: true, page: 1, pages: 1},
