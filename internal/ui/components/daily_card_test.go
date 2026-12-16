@@ -52,6 +52,9 @@ func TestCompactDailyButtonRenders(t *testing.T) {
 		webDailyDate:    time.Now().Format("2006-01-02"),
 		webDailyKnown:   true,
 		webDailyClaimed: false,
+		// Mark the balance as already asked for, so drawing the button does
+		// not start a background request in the test.
+		webBalanceRequested: true,
 	}
 
 	tt := ui.NewTester(v.compactDailyButton, 64, 64)

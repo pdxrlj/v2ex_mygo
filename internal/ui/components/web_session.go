@@ -61,6 +61,9 @@ func (v *View) saveWebCookie(cookie string) {
 	v.webEpoch++
 	v.webMu.Unlock()
 
+	if v.SettingsRepo == nil {
+		return
+	}
 	encrypted, err := secure.Protect([]byte(cookie))
 	if err != nil {
 		return
@@ -75,6 +78,9 @@ func (v *View) forgetWebCookie() {
 	v.webCookie = ""
 	v.webEpoch++
 	v.webMu.Unlock()
+	if v.SettingsRepo == nil {
+		return
+	}
 	_ = v.SettingsRepo.Set(repo.WebCookieKey, "")
 }
 
