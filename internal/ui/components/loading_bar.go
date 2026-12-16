@@ -78,7 +78,9 @@ func (v *View) pendingLoads() bool {
 	switch v.Nav {
 	case "my-topics":
 		return v.memberTopicsBusy()
-	case "profile", "settings", "messages", "subscriptions":
+	case "hot":
+		return v.hotBusy()
+	case "history", "profile", "settings", "messages", "subscriptions":
 		// These pages have no list of their own in flight; what they
 		// load is the profile and the reminders, which the pages
 		// themselves mark.

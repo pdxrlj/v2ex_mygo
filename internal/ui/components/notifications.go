@@ -410,58 +410,70 @@ func (v *View) notificationsPanel(c *ui.Context) {
 		hint = fmt.Sprintf("每 %d 秒自动刷新", seconds)
 	}
 
-	ui.Column(c).FillWidth().
-		Padding(24).
-		Radius(12).
+	ui.Column(c).FillWidth().FillHeight().Grow(1).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
-		Gap(14).
 		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "消息通知").FontSize(20).FontWeight(700).TextColor(t.Text)
-				if unread > 0 {
-					ui.Box(c).Padding(1, 8).Radius(999).
-						Background(t.Accent.Alpha(0.12)).
-						Children(func() {
-							ui.Text(c, "未读 "+strconv.Itoa(unread)).FontSize(10).
-								TextColor(t.Accent)
-						})
-				}
-				ui.Spacer(c)
-				ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
-				v.notificationsRefreshButton(c, loading)
-			})
+			// The head keeps the card's inset; the list below spans the whole
+			// card so its scrollbar can sit flush with the right edge.
+			ui.Column(c).FillWidth().Padding(24, 24, 0, 24).Gap(14).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "消息通知").FontSize(20).FontWeight(700).TextColor(t.Text)
+					if unread > 0 {
+						ui.Box(c).Padding(1, 8).Radius(999).
+							Background(t.Accent.Alpha(0.12)).
+							Children(func() {
+								ui.Text(c, "未读 "+strconv.Itoa(unread)).FontSize(10).
+									TextColor(t.Accent)
+							})
+					}
+					ui.Spacer(c)
+					ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted)
+					v.notificationsRefreshButton(c, loading)
+				})
 
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
+			})
 
 			switch {
 			case len(items) == 0 && (loading || (!loaded && enabled)):
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Spinner(c).Label("正在获取消息")
-					ui.Text(c, "正在获取消息…").FontSize(12).TextColor(t.TextMuted)
+				ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Spinner(c).Label("正在获取消息")
+						ui.Text(c, "正在获取消息…").FontSize(12).TextColor(t.TextMuted)
+					})
 				})
 			case len(items) == 0 && loadErr != "":
-				ui.Text(c, loadErr+"。").FontSize(12).TextColor(t.TextMuted)
+				ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
+					ui.Text(c, loadErr+"。").FontSize(12).TextColor(t.TextMuted)
+				})
 			case len(items) == 0 && !loaded:
-				ui.Text(c, "自动刷新已关闭，点右上角的刷新按钮获取消息。").
-					FontSize(12).TextColor(t.TextMuted)
+				ui.Column(c).FillWidth().Grow(1).Center().Children(func() {
+					ui.Text(c, "自动刷新已关闭，点右上角的刷新按钮获取消息。").
+						FontSize(12).TextColor(t.TextMuted)
+				})
 			case len(items) == 0:
-				ui.Column(c).FillWidth().Padding(48, 24).Center().Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(8).Children(func() {
 					ui.Icon(c, icons.Bell).FontSize(28).TextColor(t.TextMuted)
 					ui.Text(c, "暂无消息").FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, "有人回复你、@你或感谢你时，提醒会出现在这里。").
 						FontSize(11).TextColor(t.TextMuted)
 				})
 			default:
-				ui.Column(c).FillWidth().Children(func() {
-					for i, n := range items {
-						v.notificationRow(c, n)
-						if i < len(items)-1 {
-							ui.Box(c).FillWidth().Height(1).
-								Background(t.Border.Alpha(0.15))
-						}
-					}
-				})
+				ui.Scroll(c).FillWidth().Grow(1).
+					ScrollbarInsets(0, 0, 0, 0).
+					Children(func() {
+						ui.Column(c).FillWidth().Padding(12, 24, 24, 24).
+							Children(func() {
+								for i, n := range items {
+									v.notificationRow(c, n)
+									if i < len(items)-1 {
+										ui.Box(c).FillWidth().Height(1).
+											Background(t.Border.Alpha(0.15))
+									}
+								}
+							})
+					})
 			}
 		})
 }

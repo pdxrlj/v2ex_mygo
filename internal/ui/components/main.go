@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mygo_demo/internal/api"
+	"mygo_demo/internal/autostart"
 	"mygo_demo/internal/database"
 	"mygo_demo/internal/database/repo"
 	"mygo_demo/internal/ui/components/icons"
@@ -36,6 +37,11 @@ type View struct {
 	TokenInput string
 	// TokenVisible shows the token input in plain text instead of dots.
 	TokenVisible bool
+
+	// AutoStart is the settings switch for starting with the system; the
+	// system's startup entries are the source of truth and applyAutoStart
+	// updates both.
+	AutoStart bool
 
 	// What the search box searches: its nodes, or the topics of the whole
 	// site. Each mode keeps its own text, so switching does not carry one
@@ -87,6 +93,28 @@ type View struct {
 	// SubscriptionsRepo holds the topics followed for new replies.
 	SubscriptionsRepo *repo.Subscriptions
 
+	// HistoryRepo holds the topics the member has visited.
+	HistoryRepo *repo.History
+
+	// historyPosters tracks which old visits have had their poster filled
+	// in from the API. Visits recorded before avatars were stored start with
+	// an empty avatar; the current page's missing ones are looked up in the
+	// background when the history page draws. Each entry records its last
+	// attempt so a failed lookup is retried after a cooldown instead of on
+	// every redraw.
+	historyPosterMu   sync.Mutex
+	historyPosterSeen map[int]time.Time
+
+	// hotTopics holds the site's hot topics, loaded when the "热议主题" page
+	// first opens. hotMu guards it with the load state; hotEpoch drops a
+	// result that arrives after a retry started a newer fetch.
+	hotMu      sync.Mutex
+	hotTopics  []api.TopicInfo
+	hotLoading bool
+	hotLoaded  bool
+	hotErr     string
+	hotEpoch   int
+
 	// subPollSeconds is the applied subscription check interval, which subMu
 	// guards; subWake wakes the loop when the interval changes or a topic is
 	// subscribed, and subOnce starts it on the first frame.
@@ -121,6 +149,9 @@ type View struct {
 	// pages the batch has, so a refresh that shortens the list stays valid.
 	memberTopicsPage  int
 	memberTopicsEpoch int
+
+	// historyPage is the page the browsing history panel shows.
+	historyPage int
 
 	// listWidth is the middle column's width in DIPs, which the divider
 	// between it and the detail drags. listSplitDragging marks a drag in
@@ -265,11 +296,13 @@ func NewView(client *api.Client, proxyURL string) *View {
 	favoritesRepo := repo.NewFavorites(conn)
 	settingsRepo := repo.NewSettings(conn)
 	subscriptionsRepo := repo.NewSubscriptions(conn)
+	historyRepo := repo.NewHistory(conn)
 	layout := loadNodeLayout(settingsRepo)
 	notifSeen, notifSeenSet := loadNotificationsSeen(settingsRepo)
 	pollEnabled, pollSeconds := loadNotificationPollSettings(settingsRepo)
 	webCookie, autoSignIn := loadWebSettings(settingsRepo)
 	subPollSeconds := loadSubscriptionPollInterval(settingsRepo)
+	autoStart, _ := autostart.Enabled()
 
 	return &View{
 		_client:           client,
@@ -278,10 +311,12 @@ func NewView(client *api.Client, proxyURL string) *View {
 		FavoritesRepo:     favoritesRepo,
 		SettingsRepo:      settingsRepo,
 		SubscriptionsRepo: subscriptionsRepo,
+		HistoryRepo:       historyRepo,
 		Profile:           api.NewProfile(client),
 		ProxyURL:          proxyURL,
 		ProxyInput:        proxyURL,
 		TokenInput:        client.Key,
+		AutoStart:         autoStart,
 		TopicSort:         api.SearchByRelevance,
 		nodeLayout:        layout,
 		listWidth:         loadListWidth(settingsRepo),
@@ -390,6 +425,10 @@ func (v *View) navTitle() string {
 		return "我的资料"
 	case "my-topics":
 		return "我的主题"
+	case "hot":
+		return "热议主题"
+	case "history":
+		return "浏览记录"
 	case "settings":
 		return "系统设置"
 	case "messages":
@@ -632,6 +671,131 @@ func (v *View) resetUser() {
 	v.userMu.Unlock()
 	v.resetMemberTopics()
 	v.startUserFetch()
+}
+
+// hotStatus returns the site's hot topics with the state of their fetch,
+// starting it on the first call after the page opened.
+func (v *View) hotStatus() ([]api.TopicInfo, bool, string) {
+	v.startHotFetch()
+	v.hotMu.Lock()
+	defer v.hotMu.Unlock()
+	return append([]api.TopicInfo(nil), v.hotTopics...), v.hotLoading, v.hotErr
+}
+
+// hotBusy starts the hot topics loading, as opening the page does, and
+// reports whether they are still on their way.
+func (v *View) hotBusy() bool {
+	v.startHotFetch()
+	v.hotMu.Lock()
+	defer v.hotMu.Unlock()
+	return v.hotLoading
+}
+
+// startHotFetch asks the legacy API for the hot topics once, in the
+// background, so opening the page does not wait for the network.
+func (v *View) startHotFetch() {
+	v.hotMu.Lock()
+	if v.hotLoaded || v.hotLoading {
+		v.hotMu.Unlock()
+		return
+	}
+	v.hotLoading = true
+	epoch := v.hotEpoch
+	v.hotMu.Unlock()
+
+	topic := api.NewTopic(v._client)
+	go func() {
+		topics, err := topic.Hot()
+
+		v.hotMu.Lock()
+		if epoch != v.hotEpoch {
+			v.hotMu.Unlock()
+			return
+		}
+		v.hotLoading = false
+		v.hotLoaded = true
+		if err != nil {
+			v.hotErr = "获取热议主题失败"
+		} else {
+			v.hotTopics = topics
+			v.hotErr = ""
+		}
+		v.hotMu.Unlock()
+
+		v.invalidate()
+	}()
+}
+
+// retryHot drops the cached hot topics and fetches them again.
+func (v *View) retryHot() {
+	v.hotMu.Lock()
+	v.hotLoaded = false
+	v.hotLoading = false
+	v.hotErr = ""
+	v.hotTopics = nil
+	v.hotEpoch++
+	v.hotMu.Unlock()
+	v.startHotFetch()
+}
+
+// historyPosterRetry is how long a failed poster lookup waits before it is
+// tried again, so an offline start does not permanently strand an old visit
+// on its placeholder icon and does not hammer the API on every redraw.
+const historyPosterRetry = 30 * time.Second
+
+// fillHistoryPosters looks up the poster of old visits that were saved before
+// avatars were stored. It is called with the rows on screen, so a page of
+// visits costs at most a page of lookups instead of the whole history, and it
+// runs them in the background while the page draws instantly.
+func (v *View) fillHistoryPosters(items []repo.HistoryTopic) {
+	if v.HistoryRepo == nil || v._client == nil || len(items) == 0 {
+		return
+	}
+
+	now := time.Now()
+	var missing []int
+	v.historyPosterMu.Lock()
+	if v.historyPosterSeen == nil {
+		v.historyPosterSeen = map[int]time.Time{}
+	}
+	for _, item := range items {
+		if item.AvatarURL != "" {
+			continue
+		}
+		if last, ok := v.historyPosterSeen[item.TopicID]; ok && now.Sub(last) < historyPosterRetry {
+			continue
+		}
+		v.historyPosterSeen[item.TopicID] = now
+		missing = append(missing, item.TopicID)
+	}
+	v.historyPosterMu.Unlock()
+
+	if len(missing) == 0 {
+		return
+	}
+
+	topic := api.NewTopic(v._client)
+	go func() {
+		for _, id := range missing {
+			snap, err := topic.Get(id)
+			if err != nil || snap == nil || snap.Member == nil {
+				continue
+			}
+			avatar := snap.Member.AvatarURL()
+			if avatar == "" {
+				continue
+			}
+			if err := v.HistoryRepo.UpdatePoster(id, avatar, snap.Member.Username); err != nil {
+				continue
+			}
+			v.historyPosterMu.Lock()
+			delete(v.historyPosterSeen, id)
+			v.historyPosterMu.Unlock()
+			// Refresh as each avatar lands, debounced, so the list fills in
+			// progressively rather than after the whole batch.
+			v.invalidateSoon()
+		}
+	}()
 }
 
 // memberTopicsStatus returns the topics the account created with the state

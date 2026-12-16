@@ -328,49 +328,50 @@ func (v *View) subscriptionsPanel(c *ui.Context) {
 	unread, _ := v.SubscriptionsRepo.UnreadNotificationCount()
 	interval := v.subscriptionPollInterval()
 
-	ui.Column(c).FillWidth().
-		Padding(24).
-		Radius(12).
+	ui.Column(c).FillWidth().FillHeight().Grow(1).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
-		Gap(14).
 		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "订阅主题").FontSize(20).FontWeight(700).TextColor(t.Text)
-				ui.Box(c).Padding(1, 8).Radius(999).
-					Background(t.Accent.Alpha(0.12)).
-					Children(func() {
-						ui.Text(c, fmt.Sprintf("%d/%d", len(subs), repo.MaxSubscriptions)).
-							FontSize(10).TextColor(t.Accent)
-					})
-				ui.Spacer(c)
-				ui.Text(c, "每 "+subscriptionIntervalLabel(interval)+"检查一次").
+			// The head keeps the card's inset; the list below spans the whole
+			// card so its scrollbar can sit flush with the right edge.
+			ui.Column(c).FillWidth().Padding(24, 24, 0, 24).Gap(14).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "订阅主题").FontSize(20).FontWeight(700).TextColor(t.Text)
+					ui.Box(c).Padding(1, 8).Radius(999).
+						Background(t.Accent.Alpha(0.12)).
+						Children(func() {
+							ui.Text(c, fmt.Sprintf("%d/%d", len(subs), repo.MaxSubscriptions)).
+								FontSize(10).TextColor(t.Accent)
+						})
+					ui.Spacer(c)
+					ui.Text(c, "每 "+subscriptionIntervalLabel(interval)+"检查一次").
+						FontSize(11).TextColor(t.TextMuted)
+
+					label := "查看订阅通知"
+					if unread > 0 {
+						label = fmt.Sprintf("查看订阅通知（%d）", unread)
+					}
+					ui.ButtonBase(c).Label(label).
+						Padding(5, 10).
+						Radius(6).
+						Background(t.Background).
+						Border(1, t.Border.Alpha(0.4)).
+						Children(func() {
+							ui.Text(c, label).FontSize(11).TextColor(t.Text)
+						}).
+						OnClick(func() {
+							OpenSubscriptionWindow(v)
+						})
+				})
+
+				ui.Text(c, "在主题详情右上角点「订阅」关注新回复；应用需保持运行，最多 5 个。").
 					FontSize(11).TextColor(t.TextMuted)
 
-				label := "查看订阅通知"
-				if unread > 0 {
-					label = fmt.Sprintf("查看订阅通知（%d）", unread)
-				}
-				ui.ButtonBase(c).Label(label).
-					Padding(5, 10).
-					Radius(6).
-					Background(t.Background).
-					Border(1, t.Border.Alpha(0.4)).
-					Children(func() {
-						ui.Text(c, label).FontSize(11).TextColor(t.Text)
-					}).
-					OnClick(func() {
-						OpenSubscriptionWindow(v)
-					})
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 			})
 
-			ui.Text(c, "在主题详情右上角点「订阅」关注新回复；应用需保持运行，最多 5 个。").
-				FontSize(11).TextColor(t.TextMuted)
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
-
 			if len(subs) == 0 {
-				ui.Column(c).FillWidth().Padding(40).Center().Gap(8).Children(func() {
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(8).Children(func() {
 					ui.Icon(c, icons.Bookmark).FontSize(28).TextColor(t.TextMuted)
 					ui.Text(c, "还没有订阅主题").FontSize(13).TextColor(t.TextMuted)
 					ui.Text(c, "打开任意主题，点右上角的「订阅」按钮。").
@@ -379,11 +380,16 @@ func (v *View) subscriptionsPanel(c *ui.Context) {
 				return
 			}
 
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				for _, sub := range subs {
-					v.subscriptionPanelRow(c, sub, interval)
-				}
-			})
+			ui.Scroll(c).FillWidth().Grow(1).
+				ScrollbarInsets(0, 0, 0, 0).
+				Children(func() {
+					ui.Column(c).FillWidth().Padding(12, 24, 24, 24).Gap(8).
+						Children(func() {
+							for _, sub := range subs {
+								v.subscriptionPanelRow(c, sub, interval)
+							}
+						})
+				})
 		})
 }
 

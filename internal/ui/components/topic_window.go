@@ -128,6 +128,9 @@ type TopicWindow struct {
 	topic  *api.TopicInfo
 	err    error
 	loaded bool
+	// visitedID is the topic already written to browsing history, so a
+	// cached snapshot followed by a fresh fetch does not visit twice.
+	visitedID int
 
 	// mu guards replies, replyIDs, the paging state and the flags a
 	// background reader fills while the window draws.
@@ -567,6 +570,35 @@ func (t *TopicWindow) setTopic(topic *api.TopicInfo) {
 	// A new topic has its own thread, and whoever the last reply answered
 	// is not in it.
 	t.replyTo = ""
+	t.recordVisit(topic)
+}
+
+// recordVisit writes the topic to the local browsing history. It runs on the
+// UI thread with the fully loaded topic, so the title and node are complete;
+// a window without an owner (as in tests) simply skips it.
+func (t *TopicWindow) recordVisit(topic *api.TopicInfo) {
+	if t.owner == nil || t.owner.HistoryRepo == nil || topic == nil || topic.ID < 1 {
+		return
+	}
+	if t.visitedID == topic.ID {
+		return
+	}
+	t.visitedID = topic.ID
+	nodeName := ""
+	if topic.Node != nil {
+		nodeName = topic.Node.Name
+	}
+	// Keep the poster so the history list can show their avatar without
+	// re-fetching the topic from the API.
+	var avatarURL, memberName string
+	if topic.Member != nil {
+		avatarURL = topic.Member.AvatarURL()
+		memberName = topic.Member.Username
+	}
+	if err := t.owner.HistoryRepo.Visit(topic.ID, topic.Title, nodeName, avatarURL, memberName); err == nil {
+		// Refresh the main window so the sidebar's history count updates.
+		t.owner.invalidate()
+	}
 }
 
 // retryLoad drops the failed topic state, so the next frame starts the

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mygo_demo/internal/api"
+	"mygo_demo/internal/autostart"
 	"mygo_demo/internal/database/repo"
 	"mygo_demo/internal/ui/components/icons"
 
@@ -42,15 +43,31 @@ func (v *View) Detail(c *ui.Context) {
 			})
 		})
 	case "messages", "subscriptions":
-		ui.Scroll(c).Grow(1).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Padding(20).Gap(14).Background(t.Surface).Children(func() {
+		// Like "我的主题", these pages fill the column edge to edge so the
+		// head stays put and only the list scrolls inside the card.
+		ui.Column(c).Grow(1).FillHeight().
+			Padding(20, 0, 0, 20).
+			Background(t.Surface).
+			Children(func() {
 				if v.Nav == "messages" {
 					v.notificationsPanel(c)
 				} else {
 					v.subscriptionsPanel(c)
 				}
 			})
-		})
+	case "hot", "history":
+		// Like "我的主题", these pages fill the column edge to edge so the
+		// head and pager stay put and only the topic list scrolls.
+		ui.Column(c).Grow(1).FillHeight().
+			Padding(20, 0, 0, 20).
+			Background(t.Surface).
+			Children(func() {
+				if v.Nav == "hot" {
+					v.hotPanel(c)
+				} else {
+					v.historyPanel(c)
+				}
+			})
 	default:
 		// The node detail fills the column instead of scrolling as a whole:
 		// its header keeps its size and the topic list takes the rest. No
@@ -142,11 +159,10 @@ func (v *View) nodeDetail(c *ui.Context, n api.AllNodeInfo) {
 				return
 			}
 
-			// The bar stays in the card's right gutter, a few DIPs clear of
-			// the window edge, so it is easy to grab without hugging the
-			// resize border.
+			// The bar sits flush with the card's right edge, matching the
+			// other topic lists, so every list scrolls in the same gutter.
 			ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&v.TopicScroll).
-				ScrollbarInsets(0, 4, 0, 0).
+				ScrollbarInsets(0, 0, 0, 0).
 				Children(func() {
 					ui.Column(c).FillWidth().Padding(12, 16, 8, 16).
 						Children(func() {
@@ -688,7 +704,7 @@ func (v *View) memberTopicRow(c *ui.Context, topic api.TopicInfo) {
 // in.
 func (v *View) profileInfo(c *ui.Context, user *api.ProfileResult) {
 	if cookie, _, _, _, _ := v.webSnapshot(); cookie != "" {
-		v.maybeRefreshWebBalanceForProfile()
+		v.maybeRefreshWebStatus()
 	}
 	cookie, balance, busy, _, _ := v.webSnapshot()
 
@@ -824,10 +840,56 @@ func (v *View) settingsPanel(c *ui.Context) {
 			v.proxySettingRow(c)
 			v.notificationPollSettingRow(c)
 			v.subscriptionSettingRow(c)
+			v.autoStartSettingRow(c)
 			v.updateSettingCard(c)
 			v.settingRow(c, "节点缓存", v.nodeCacheSummary())
 			v.settingRow(c, "外观", themeName())
 		})
+}
+
+// autoStartSettingRow edits whether the app starts with the system: a
+// switch that adds or removes the current executable from the user's
+// startup entries.
+func (v *View) autoStartSettingRow(c *ui.Context) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().
+		Padding(12, 14).
+		Radius(8).
+		Background(t.Surface).
+		Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, "开机启动").FontSize(13).
+						FontWeight(600).TextColor(t.Text)
+					ui.Text(c, "登录系统后自动启动 V2EX，随时可在此关闭").
+						FontSize(11).TextColor(t.TextMuted)
+				})
+
+				toggle := ui.Switch(c, &v.AutoStart).
+					Label("开机启动")
+				if toggle.Changed() {
+					v.applyAutoStart()
+				}
+			})
+		})
+}
+
+// applyAutoStart adds or removes the system startup entry. The switch is
+// put back when the system rejects the change, so it never claims a state
+// that is not set.
+func (v *View) applyAutoStart() {
+	if err := autostart.Set(v.AutoStart); err != nil {
+		v.AutoStart = !v.AutoStart
+		v.ShowToast("设置开机启动失败：" + err.Error())
+		v.invalidate()
+		return
+	}
+	if v.AutoStart {
+		v.ShowToast("已开启开机启动")
+	} else {
+		v.ShowToast("已关闭开机启动")
+	}
+	v.invalidate()
 }
 
 // tokenSettingRow edits the Personal Access Token in place: Enter or 应用

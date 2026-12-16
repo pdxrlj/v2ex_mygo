@@ -6,21 +6,26 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// NavSidebar draws the vertical navigation: the browse group, a gap, then
-// the account group, as the reference's icon rail does.
+// NavSidebar draws the vertical navigation in three groups: browse, messages
+// and account, separated by a gap, as the reference's icon rail does.
 func (v *View) NavSidebar(c *ui.Context) {
 	t := c.Theme()
 	width, _ := c.Size()
 	compact := width < navRailBreak
 
-	// The counts come from the same sources as the filters: the whole node
-	// listing for "节点列表" and the local favorites table for "收藏节点".
-	// A failed listing read leaves the node count blank rather than zero.
+	// The counts come from the same sources as the pages: the whole node
+	// listing for "节点列表", the local favorites table for "收藏节点" and
+	// the browsing history table for "浏览记录". A failed read leaves the
+	// count blank rather than zero.
 	nodeCount := ""
 	if n := v.nodeTotal(); n > 0 {
 		nodeCount = formatNumber(n)
 	}
 	favoriteCount := formatNumber(v.favoritesCount())
+	historyCount := ""
+	if n, err := v.HistoryRepo.Count(); err == nil && n > 0 {
+		historyCount = formatNumber(n)
+	}
 	unread := unreadNotificationLabel(v.unreadNotifications())
 	subscriptionCount := ""
 	if n, err := v.SubscriptionsRepo.Count(); err == nil && n > 0 {
@@ -47,20 +52,35 @@ func (v *View) NavSidebar(c *ui.Context) {
 	sidebar.Children(func() {
 		if compact {
 			v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, true)
+			v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, true)
+			v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, true)
 			v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, true)
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
 			v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", true)
 			v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, true)
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
 			v.navItem(c, "profile", "我的资料", icons.User, "", false, true)
 			v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, true)
 			v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", true)
+
+			ui.Box(c).Grow(1)
+			v.compactDailyButton(c)
 			return
 		}
 
 		ui.Text(c, "浏览").FontSize(11).FontWeight(600).TextColor(t.TextMuted).Margin(6, 6, 4, 4)
 
 		v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, false)
+		v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, false)
+		v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, false)
 		v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, false)
+
+		ui.Box(c).Height(14)
+
+		ui.Text(c, "消息").FontSize(11).FontWeight(600).
+			TextColor(t.TextMuted).
+			Margin(6, 6, 4, 4)
+
 		v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", false)
 		v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, false)
 
@@ -73,6 +93,9 @@ func (v *View) NavSidebar(c *ui.Context) {
 		v.navItem(c, "profile", "我的资料", icons.User, "", false, false)
 		v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, false)
 		v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", false)
+
+		ui.Box(c).Grow(1)
+		v.sidebarDailyCard(c)
 	})
 }
 

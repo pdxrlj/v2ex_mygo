@@ -54,6 +54,17 @@ CREATE INDEX IF NOT EXISTS subscription_notifications_created_at
 	ON subscription_notifications (created_at DESC);
 CREATE INDEX IF NOT EXISTS subscription_notifications_topic
 	ON subscription_notifications (topic_id);
+
+CREATE TABLE IF NOT EXISTS history (
+	topic_id    INTEGER PRIMARY KEY,
+	topic_title TEXT NOT NULL DEFAULT '',
+	node_name   TEXT NOT NULL DEFAULT '',
+	avatar_url  TEXT NOT NULL DEFAULT '',
+	member_name TEXT NOT NULL DEFAULT '',
+	visited_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS history_visited_at ON history (visited_at DESC);
 `
 
 var (
@@ -115,7 +126,58 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 
+	// Databases created before the avatar columns existed need them added in
+	// place; CREATE TABLE IF NOT EXISTS cannot change an existing table.
+	if err := migrateHistoryAvatarColumns(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+
 	return &DB{db: db}, nil
+}
+
+// migrateHistoryAvatarColumns adds the poster columns to an older history
+// table. Adding an existing column is an error in SQLite, so each column is
+// checked against the table's current schema first, making this idempotent.
+func migrateHistoryAvatarColumns(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(history)`)
+	if err != nil {
+		return err
+	}
+	present := map[string]bool{}
+	for rows.Next() {
+		var (
+			cid      int
+			name     string
+			colType  string
+			notNull  int
+			defaultV sql.NullString
+			primary  int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultV, &primary); err != nil {
+			rows.Close()
+			return err
+		}
+		present[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, col := range []struct{ name, def string }{
+		{"avatar_url", "TEXT NOT NULL DEFAULT ''"},
+		{"member_name", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if !present[col.name] {
+			if _, err := db.Exec(`ALTER TABLE history ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // SQL exposes the underlying handle so repos can run their own queries.

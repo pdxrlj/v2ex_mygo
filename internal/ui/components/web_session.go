@@ -156,10 +156,10 @@ func (v *View) maybeAutoSignIn() {
 	go v.signInNow(proxy)
 }
 
-// maybeRefreshWebBalanceForProfile reads the balance and today's check-in
-// state once when the member is signed in through the web login and the
-// balance is still unknown, so the profile page can show it.
-func (v *View) maybeRefreshWebBalanceForProfile() {
+// maybeRefreshWebStatus reads the balance and today's check-in state once
+// when the member is signed in through the web login and the balance is still
+// unknown, so the profile page and the sidebar card can show it.
+func (v *View) maybeRefreshWebStatus() {
 	v.webMu.Lock()
 	fetch := v.webCookie != "" && v.webBalance == "" && !v.webBusy && !v.webBalanceRequested
 	if fetch {
