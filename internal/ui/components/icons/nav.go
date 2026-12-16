@@ -90,3 +90,11 @@ var AlertCircle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 
 // ArrowUpRight is an arrow leaving a corner, for opening the release page.
 var ArrowUpRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>`))
+
+// PanelLeftClose is a sidebar with an arrow pointing in, for collapsing the
+// left navigation rail.
+var PanelLeftClose = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>`))
+
+// PanelLeftOpen is a sidebar with an arrow pointing out, for expanding the
+// left navigation rail again.
+var PanelLeftOpen = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>`))

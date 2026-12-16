@@ -1,6 +1,7 @@
 package components
 
 import (
+	"mygo_demo/internal/database/repo"
 	"mygo_demo/internal/ui/components/icons"
 
 	"github.com/egoist/mygo/ui"
@@ -11,7 +12,7 @@ import (
 func (v *View) NavSidebar(c *ui.Context) {
 	t := c.Theme()
 	width, _ := c.Size()
-	compact := width < navRailBreak
+	compact := v.sidebarCollapsed(width)
 
 	// The counts come from the same sources as the pages: the whole node
 	// listing for "节点列表", the local favorites table for "收藏节点" and
@@ -42,7 +43,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 		Background(t.Surface).
 		BorderWidth(0, 1, 0, 0).
 		BorderLinearGradient(fadeDivider(t))
-	sidebar.Width(navRailWidth(width))
+	sidebar.Width(v.sidebarWidth(width))
 	if compact {
 		sidebar.Padding(6).Gap(4)
 	} else {
@@ -51,6 +52,13 @@ func (v *View) NavSidebar(c *ui.Context) {
 
 	sidebar.Children(func() {
 		if compact {
+			if v.SidebarCollapsed {
+				// The rail is only compact because the member collapsed it, so it
+				// carries the button that brings the labels back.
+				ui.Row(c).FillWidth().Center().Children(func() {
+					v.sidebarToggleButton(c)
+				})
+			}
 			v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, true)
 			v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, true)
 			v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, true)
@@ -68,7 +76,12 @@ func (v *View) NavSidebar(c *ui.Context) {
 			return
 		}
 
-		ui.Text(c, "浏览").FontSize(11).FontWeight(600).TextColor(t.TextMuted).Margin(6, 6, 4, 4)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).
+			Padding(4, 6, 0, 2).Children(func() {
+			ui.Text(c, "浏览").FontSize(11).FontWeight(600).TextColor(t.TextMuted)
+			ui.Spacer(c)
+			v.sidebarToggleButton(c)
+		})
 
 		v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, false)
 		v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, false)
@@ -96,6 +109,53 @@ func (v *View) NavSidebar(c *ui.Context) {
 
 		ui.Box(c).Grow(1)
 		v.sidebarDailyCard(c)
+	})
+}
+
+// sidebarCollapsed reports whether the rail is narrow: either the member
+// collapsed it, or the window is too narrow for the full rail.
+func (v *View) sidebarCollapsed(winW float32) bool {
+	return v.SidebarCollapsed || winW < navRailBreak
+}
+
+// sidebarWidth is the rail's width for a window winW wide, honoring the
+// member's collapsed choice.
+func (v *View) sidebarWidth(winW float32) float32 {
+	if v.sidebarCollapsed(winW) {
+		return navRailCompact
+	}
+	return navRailFull
+}
+
+// sidebarToggleButton collapses or expands the rail, and remembers the
+// choice so the next start opens the same way.
+func (v *View) sidebarToggleButton(c *ui.Context) {
+	t := c.Theme()
+	icon := icons.PanelLeftClose
+	tip := "收起侧边栏"
+	if v.SidebarCollapsed {
+		icon = icons.PanelLeftOpen
+		tip = "展开侧边栏"
+	}
+
+	btn := ui.ButtonBase(c).Label(tip).Size(28, 28).Radius(6).
+		Center().Cursor(ui.CursorPointer).Tooltip(tip)
+	if btn.Hovered() {
+		btn.Background(t.SurfaceHover)
+	}
+	btn.Children(func() {
+		ui.Icon(c, icon).FontSize(16).TextColor(t.TextMuted)
+	})
+	btn.OnClick(func() {
+		v.SidebarCollapsed = !v.SidebarCollapsed
+		if v.SettingsRepo != nil {
+			value := "0"
+			if v.SidebarCollapsed {
+				value = "1"
+			}
+			_ = v.SettingsRepo.Set(repo.SidebarCollapsedKey, value)
+		}
+		v.invalidate()
 	})
 }
 

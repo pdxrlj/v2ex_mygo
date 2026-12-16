@@ -43,6 +43,10 @@ type View struct {
 	// updates both.
 	AutoStart bool
 
+	// SidebarCollapsed is the member's manual choice to show the sidebar as
+	// the narrow icon rail; a narrow window shows the rail regardless.
+	SidebarCollapsed bool
+
 	// What the search box searches: its nodes, or the topics of the whole
 	// site. Each mode keeps its own text, so switching does not carry one
 	// search into the other.
@@ -207,6 +211,12 @@ type View struct {
 	// webMu guards.
 	AutoSignIn   bool
 	autoSignInOn bool
+	// autoSignInFailDay, autoSignInFails and autoSignInRetryAt back off a
+	// failing automatic check-in, so a broken page or session does not send
+	// a request on every check; webMu guards them.
+	autoSignInFailDay string
+	autoSignInFails   int
+	autoSignInRetryAt time.Time
 	// webOnce starts the automatic check-in loop on the first frame.
 	webOnce sync.Once
 
@@ -301,8 +311,13 @@ func NewView(client *api.Client, proxyURL string) *View {
 	notifSeen, notifSeenSet := loadNotificationsSeen(settingsRepo)
 	pollEnabled, pollSeconds := loadNotificationPollSettings(settingsRepo)
 	webCookie, autoSignIn := loadWebSettings(settingsRepo)
+	webStatus := loadWebStatus(settingsRepo)
 	subPollSeconds := loadSubscriptionPollInterval(settingsRepo)
 	autoStart, _ := autostart.Enabled()
+	sidebarCollapsed := false
+	if value, ok, err := settingsRepo.Get(repo.SidebarCollapsedKey); err == nil && ok {
+		sidebarCollapsed = value == "1"
+	}
 
 	return &View{
 		_client:           client,
@@ -317,6 +332,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 		ProxyInput:        proxyURL,
 		TokenInput:        client.Key,
 		AutoStart:         autoStart,
+		SidebarCollapsed:  sidebarCollapsed,
 		TopicSort:         api.SearchByRelevance,
 		nodeLayout:        layout,
 		listWidth:         loadListWidth(settingsRepo),
@@ -327,6 +343,11 @@ func NewView(client *api.Client, proxyURL string) *View {
 		notifPollSeconds:  pollSeconds,
 		notifWake:         make(chan struct{}, 1),
 		webCookie:         webCookie,
+		webBalance:        webStatus.Balance,
+		webDailyDate:      webStatus.Date,
+		webDailyKnown:     webStatus.Date != "",
+		webDailyClaimed:   webStatus.Claimed,
+		webDailyDays:      webStatus.Days,
 		AutoSignIn:        autoSignIn,
 		autoSignInOn:      autoSignIn,
 		webProxy:          proxyURL,

@@ -21,7 +21,7 @@ func TestSidebarDailyCardShowsBalanceAndStatus(t *testing.T) {
 	}
 
 	tt := ui.NewTester(v.sidebarDailyCard, 220, 200)
-	for _, want := range []string{"金币余额", "12 铜币", "今日签到", "已签到 · 连续 3 天", "刷新"} {
+	for _, want := range []string{"金币余额", "12 铜币", "今日签到", "已签到", "已连续签到 3 天", "刷新"} {
 		if !tt.HasText(want) {
 			t.Errorf("card is missing %q, got %q", want, tt.Texts())
 		}

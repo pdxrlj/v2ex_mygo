@@ -2,6 +2,7 @@ package components
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -29,6 +30,71 @@ func loadWebSettings(settings *repo.Settings) (cookie string, autoSignIn bool) {
 		autoSignIn = value == "1"
 	}
 	return cookie, autoSignIn
+}
+
+// webStatus is the saved reading of the balance and today's check-in state,
+// stored in settings so the settings card, the profile page and the sidebar
+// show it without asking the site on every open.
+type webStatus struct {
+	Date    string `json:"date"`
+	Claimed bool   `json:"claimed"`
+	Days    int    `json:"days"`
+	Balance string `json:"balance"`
+}
+
+// loadWebStatus reads the saved web status reading. When the reading is
+// from an earlier day but the daily check-in recorded today's claim, that
+// claim is today's state, so the card does not ask the site again for a
+// check-in this app already made.
+func loadWebStatus(settings *repo.Settings) webStatus {
+	var status webStatus
+	if value, ok, err := settings.Get(repo.WebStatusKey); err == nil && ok && value != "" {
+		_ = json.Unmarshal([]byte(value), &status)
+	}
+
+	today := time.Now().Format("2006-01-02")
+	if status.Date != today {
+		if value, ok, err := settings.Get(repo.LastSignInKey); err == nil && ok && value == today {
+			status.Date = today
+			status.Claimed = true
+			status.Days = 0
+		}
+	}
+	return status
+}
+
+// saveWebStatus stores the balance and today's check-in reading, so the
+// next open and the next start show it without a request.
+func (v *View) saveWebStatus() {
+	if v.SettingsRepo == nil {
+		return
+	}
+	v.webMu.Lock()
+	status := webStatus{
+		Date:    v.webDailyDate,
+		Claimed: v.webDailyClaimed,
+		Days:    v.webDailyDays,
+		Balance: v.webBalance,
+	}
+	if !v.webDailyKnown {
+		status.Date = ""
+	}
+	v.webMu.Unlock()
+
+	data, err := json.Marshal(status)
+	if err != nil {
+		return
+	}
+	_ = v.SettingsRepo.Set(repo.WebStatusKey, string(data))
+}
+
+// clearSavedWebStatus drops the saved reading, for a new login or a sign
+// out, so another session never shows it.
+func (v *View) clearSavedWebStatus() {
+	if v.SettingsRepo == nil {
+		return
+	}
+	_ = v.SettingsRepo.Set(repo.WebStatusKey, "")
 }
 
 // webSnapshot copies what the settings card draws, so the background
@@ -126,14 +192,19 @@ func (v *View) webRequestFailed(err error, action string) {
 	v.invalidate()
 }
 
-// autoSignInCheckInterval is how often the background loop asks whether
-// today's bonus is still unclaimed; the settings read is cheap, and a day
-// with failures retries at this pace.
+// autoSignInCheckInterval is how often the background loop checks whether
+// today's bonus is due. The check reads the local record only, so it makes
+// no request once today is done; a failed attempt waits for its backoff.
 const autoSignInCheckInterval = 30 * time.Minute
 
+// autoSignInMaxBackoff caps the wait between failed automatic check-ins, so
+// a persistent failure retries a few times a day instead of every check.
+const autoSignInMaxBackoff = 4 * time.Hour
+
 // autoSignInLoop claims the daily bonus when the switch is on, the session
-// exists, and today has not been claimed; it checks now and then every half
-// hour, so an app left open across midnight still claims the new day.
+// exists, and today has not been claimed. It runs at start and then every
+// half hour, so an app left open across midnight claims the new day; when
+// today is already done the check touches only the local record.
 func (v *View) autoSignInLoop() {
 	ticker := time.NewTicker(autoSignInCheckInterval)
 	defer ticker.Stop()
@@ -144,22 +215,69 @@ func (v *View) autoSignInLoop() {
 	}
 }
 
-// maybeAutoSignIn starts today's check-in in the background when it is due.
+// maybeAutoSignIn starts today's check-in when it is due: the switch is on,
+// the session exists, the local record does not say today is claimed, and a
+// failed attempt is not waiting for its backoff.
 func (v *View) maybeAutoSignIn() {
+	today := time.Now().Format("2006-01-02")
+
+	if v.SettingsRepo == nil {
+		return
+	}
+	if value, ok, err := v.SettingsRepo.Get(repo.LastSignInKey); err == nil &&
+		ok && value == today {
+		// Today's claim is recorded; any failure state belongs to an
+		// earlier day and can be dropped.
+		v.resetAutoSignInBackoff()
+		return
+	}
+
 	v.webMu.Lock()
 	enabled := v.autoSignInOn
 	cookie := v.webCookie
 	proxy := v.webProxy
+	busy := v.webBusy
+	failDay := v.autoSignInFailDay
+	retryAt := v.autoSignInRetryAt
 	v.webMu.Unlock()
 
-	if !enabled || cookie == "" {
+	if !enabled || cookie == "" || busy {
 		return
 	}
-	if value, ok, err := v.SettingsRepo.Get(repo.LastSignInKey); err == nil &&
-		ok && value == time.Now().Format("2006-01-02") {
+	if failDay == today && time.Now().Before(retryAt) {
 		return
 	}
 	go v.signInNow(proxy)
+}
+
+// resetAutoSignInBackoff clears the failure state once a check-in is done.
+func (v *View) resetAutoSignInBackoff() {
+	v.webMu.Lock()
+	v.autoSignInFailDay = ""
+	v.autoSignInFails = 0
+	v.autoSignInRetryAt = time.Time{}
+	v.webMu.Unlock()
+}
+
+// recordAutoSignInFailure moves the next automatic attempt back: the first
+// failure waits half an hour, then an hour, two hours, and four hours after
+// that, so a broken page or session is retried a few times a day.
+func (v *View) recordAutoSignInFailure() {
+	now := time.Now()
+	today := now.Format("2006-01-02")
+
+	v.webMu.Lock()
+	defer v.webMu.Unlock()
+	if v.autoSignInFailDay != today {
+		v.autoSignInFailDay = today
+		v.autoSignInFails = 0
+	}
+	v.autoSignInFails++
+	backoff := autoSignInCheckInterval << (v.autoSignInFails - 1)
+	if backoff <= 0 || backoff > autoSignInMaxBackoff {
+		backoff = autoSignInMaxBackoff
+	}
+	v.autoSignInRetryAt = now.Add(backoff)
 }
 
 // maybeRefreshWebStatus reads the balance and today's check-in state once
@@ -184,6 +302,19 @@ func (v *View) maybeRefreshWebStatus() {
 // the card reports it, so the status never shows a check-in that did not
 // happen.
 func (v *View) signInNow(proxy string) {
+	today := time.Now().Format("2006-01-02")
+
+	// Today's claim is already confirmed locally, so claiming again would
+	// only spend requests on a bonus the site has given out.
+	if claimed, _, known := v.webDailySnapshot(); known && claimed {
+		v.webMu.Lock()
+		v.webNotice = "今天已经签到过了"
+		v.webNoticeOK = true
+		v.webMu.Unlock()
+		v.invalidate()
+		return
+	}
+
 	v.webMu.Lock()
 	if v.webBusy {
 		v.webMu.Unlock()
@@ -203,6 +334,7 @@ func (v *View) signInNow(proxy string) {
 
 	session, err := api.NewWebSession(proxy, cookie)
 	if err != nil {
+		v.recordAutoSignInFailure()
 		v.finishWeb("", "创建网页会话失败", false)
 		v.invalidate()
 		return
@@ -211,6 +343,7 @@ func (v *View) signInNow(proxy string) {
 	already, days, err := session.SignIn()
 	if err != nil {
 		if v.webEpochCurrent(epoch) {
+			v.recordAutoSignInFailure()
 			v.webRequestFailed(err, "签到失败")
 		}
 		return
@@ -221,8 +354,9 @@ func (v *View) signInNow(proxy string) {
 		return // the session was replaced or dropped while signing in
 	}
 	v.saveWebCookie(session.CookieHeader())
-	today := time.Now().Format("2006-01-02")
-	_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
+	if v.SettingsRepo != nil {
+		_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
+	}
 
 	notice := "签到成功"
 	if already {
@@ -243,14 +377,18 @@ func (v *View) signInNow(proxy string) {
 	v.webDailyKnown = true
 	v.webNotice = notice
 	v.webNoticeOK = true
+	v.autoSignInFailDay = ""
+	v.autoSignInFails = 0
+	v.autoSignInRetryAt = time.Time{}
 	v.webMu.Unlock()
+	v.saveWebStatus()
 	v.invalidate()
 }
 
 // refreshWebStatus reads the coin balance and today's check-in state from
-// the site with the saved cookie, in the background. The check-in state is
-// read from the mission page every time, so it reflects a bonus claimed in
-// a browser as well as one claimed here.
+// the site with the saved cookie, in the background. It runs when today's
+// state is not known yet or when the member asks for a fresh reading, so a
+// bonus claimed in a browser is picked up too.
 func (v *View) refreshWebStatus(proxy string) {
 	v.webMu.Lock()
 	if v.webBusy {
@@ -322,21 +460,18 @@ func (v *View) refreshWebStatus(proxy string) {
 		v.webNoticeOK = true
 	}
 	v.webMu.Unlock()
-	v.invalidate()
-}
-
-// refreshWebSession checks the saved web session in the background when the
-// settings page opens, so its card shows the site's current check-in state
-// instead of an old reading.
-func (v *View) refreshWebSession() {
-	v.webMu.Lock()
-	cookie := v.webCookie
-	proxy := v.webProxy
-	v.webMu.Unlock()
-
-	if cookie != "" {
-		go v.refreshWebStatus(proxy)
+	if dailyErr == nil && claimed && v.SettingsRepo != nil {
+		// The site confirmed today's claim, so the automatic check-in has
+		// nothing to do today.
+		_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
 	}
+	v.saveWebStatus()
+	if dailyErr == nil && !claimed {
+		// A fresh reading that today is still unclaimed is the moment the
+		// automatic check-in should act, if it is enabled.
+		v.maybeAutoSignIn()
+	}
+	v.invalidate()
 }
 
 // onWebLogin takes the cookie the login window captured and reads the
@@ -357,6 +492,8 @@ func (v *View) onWebLogin(cookie, proxy string) {
 	v.webDailyDate = ""
 	v.webDailyKnown = false
 	v.webMu.Unlock()
+	v.resetAutoSignInBackoff()
+	v.clearSavedWebStatus()
 	v.setWebNotice("登录成功，正在读取余额和签到状态…", true)
 	go v.refreshWebStatus(proxy)
 	v.invalidate()
@@ -376,6 +513,11 @@ func (v *View) clearWebSession() {
 	v.webDailyDate = ""
 	v.webDailyKnown = false
 	v.webMu.Unlock()
+	v.resetAutoSignInBackoff()
+	v.clearSavedWebStatus()
+	if v.SettingsRepo != nil {
+		_ = v.SettingsRepo.Set(repo.LastSignInKey, "")
+	}
 	v.setWebNotice("已退出网页登录", true)
 
 	go func() {
@@ -393,7 +535,7 @@ func (v *View) clearWebSession() {
 }
 
 // applyAutoSignIn saves the switch and runs today's check-in when it is
-// turned on.
+// turned on and today is still unclaimed.
 func (v *View) applyAutoSignIn() {
 	value := "0"
 	if v.AutoSignIn {
@@ -408,6 +550,11 @@ func (v *View) applyAutoSignIn() {
 	v.webMu.Unlock()
 
 	if enabled && cookie != "" {
+		// Turning the switch on asks for today's check-in at once; clearing
+		// the backoff makes that attempt happen now rather than after a
+		// wait meant for a failing page. signInNow itself skips the request
+		// when today is already claimed.
+		v.resetAutoSignInBackoff()
 		go v.signInNow(v.ProxyURL)
 	}
 
@@ -432,7 +579,7 @@ func (v *View) webSessionCard(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
 					ui.Text(c, "V2EX 网页登录").FontSize(13).
 						FontWeight(600).TextColor(t.Text)
-					ui.Text(c, "用于每日签到和铜币余额；签到状态实时读取 V2EX，Cookie 以 Windows DPAPI 加密保存在本机。").
+					ui.Text(c, "用于每日签到和铜币余额；余额与签到状态保存在本机，开启每日自动签到后每天自动领取，也可点「刷新状态」手动更新，Cookie 以 Windows DPAPI 加密保存。").
 						FontSize(11).TextColor(t.TextMuted)
 				})
 

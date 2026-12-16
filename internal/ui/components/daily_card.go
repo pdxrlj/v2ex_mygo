@@ -44,12 +44,22 @@ func (v *View) sidebarDailyCard(c *ui.Context) {
 
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
 
-			status, color := dailyStatusLabel(t, cookie, busy, known, claimed, days)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "今日签到").FontSize(11).TextColor(t.TextMuted)
-				ui.Spacer(c)
-				ui.Text(c, status).FontSize(11).FontWeight(600).
-					TextColor(color).SingleLine()
+			status, color, note := dailyStatusInfo(t, cookie, busy, known, claimed, days)
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, "今日签到").FontSize(11).TextColor(t.TextMuted)
+					ui.Spacer(c)
+					ui.Box(c).Padding(1, 7).Radius(999).
+						Background(color.Alpha(0.12)).
+						Children(func() {
+							ui.Text(c, status).FontSize(10).FontWeight(600).
+								TextColor(color).SingleLine()
+						})
+				})
+				if note != "" {
+					ui.Text(c, note).FontSize(10).TextColor(t.TextMuted).
+						FillWidth().SingleLine()
+				}
 			})
 
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
@@ -121,24 +131,25 @@ func (v *View) compactDailyButton(c *ui.Context) {
 		})
 }
 
-// dailyStatusLabel renders today's check-in state the same way the settings
-// card does, so the sidebar and the settings page never disagree.
-func dailyStatusLabel(t *ui.Theme, cookie string, busy, known, claimed bool, days int) (string, ui.Color) {
+// dailyStatusInfo splits today's check-in into a short badge label, its
+// colour, and a muted streak line, so the sidebar draws a compact pill
+// instead of one long bold string crowding the row.
+func dailyStatusInfo(t *ui.Theme, cookie string, busy, known, claimed bool, days int) (string, ui.Color, string) {
 	switch {
 	case cookie == "":
-		return "未登录", t.TextMuted
+		return "未登录", t.TextMuted, ""
 	case !known:
 		if busy {
-			return "检查中…", t.TextMuted
+			return "检查中…", t.TextMuted, ""
 		}
-		return "状态未知", t.TextMuted
+		return "状态未知", t.TextMuted, ""
 	case claimed:
-		text := "已签到"
+		note := ""
 		if days > 0 {
-			text += fmt.Sprintf(" · 连续 %d 天", days)
+			note = fmt.Sprintf("已连续签到 %d 天", days)
 		}
-		return text, t.Success
+		return "已签到", t.Success, note
 	default:
-		return "未签到", t.Warning
+		return "未签到", t.Warning, ""
 	}
 }

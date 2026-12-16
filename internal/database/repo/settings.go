@@ -44,6 +44,11 @@ const AutoSignInKey = "auto_sign_in"
 // so the automatic check-in runs once a day.
 const LastSignInKey = "last_sign_in"
 
+// WebStatusKey is the setting that holds the last balance and check-in
+// reading from the site as JSON, so the pages show it without asking the
+// site again on every open.
+const WebStatusKey = "web_status"
+
 // SubscriptionPollIntervalKey is the setting that holds how often the
 // subscribed topics are checked for new replies, in seconds.
 const SubscriptionPollIntervalKey = "subscription_poll_interval"
@@ -55,6 +60,10 @@ const TopicSplitKey = "topic_split"
 // ListWidthKey is the setting that holds the main window's middle column
 // width, in DIPs, which the divider between it and the detail drags.
 const ListWidthKey = "node_list_width"
+
+// SidebarCollapsedKey stores whether the member collapsed the left
+// navigation rail ("1") or left it expanded ("0").
+const SidebarCollapsedKey = "sidebar_collapsed"
 
 // Settings is the repository of the app's small key-value settings.
 type Settings struct {
