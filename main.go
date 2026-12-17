@@ -37,6 +37,11 @@ func proxyURL(settings *repo.Settings) string {
 }
 
 func main() {
+	// Launched by the startup entry, a console-subsystem build would show a
+	// black console window before the UI opens; drop it when no terminal
+	// shares it.
+	hideOwnConsole()
+
 	conn, err := database.Init()
 	if err != nil {
 		log.Fatal(err)

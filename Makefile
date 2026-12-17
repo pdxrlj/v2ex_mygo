@@ -13,7 +13,7 @@ icon:
 	@go run github.com/akavel/rsrc@v0.10.2 -ico $(ICON) -o $(SYSO)
 
 build: icon
-	@go build -o $(BIN) .
+	@go build -ldflags "-H=windowsgui -s -w" -o $(BIN) .
 
 clean:
 	@rm -rf bin

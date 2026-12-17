@@ -102,7 +102,7 @@ func (v *View) compactDailyButton(c *ui.Context) {
 	}
 
 	btn := ui.ButtonBase(c).Label("每日签到").
-		Size(38, 38).Radius(8).Center().Cursor(ui.CursorPointer)
+		FillWidth().Height(38).Radius(8).Center().Cursor(ui.CursorPointer)
 	if btn.Hovered() {
 		btn.Background(t.Surface)
 	}
