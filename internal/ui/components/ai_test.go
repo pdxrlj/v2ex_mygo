@@ -228,6 +228,46 @@ func TestAISettingCardFetchesModelsAndSaves(t *testing.T) {
 	}
 }
 
+func TestAISettingCardFetchBypassesProxyForLoopback(t *testing.T) {
+	settings := openAITestSettings(t)
+	var proxyCalls atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxySrv.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"local-model"}]}`)
+	}))
+	defer srv.Close()
+
+	v := &View{
+		SettingsRepo:   settings,
+		ProxyURL:       proxySrv.URL,
+		AIBaseURLInput: srv.URL + "/v1",
+	}
+	tt := ui.NewTester(v.aiSettingCard, 760, 900)
+	if err := tt.Click("获取模型"); err != nil {
+		t.Fatalf("click 获取模型: %v", err)
+	}
+	waitForFrame(t, tt, func() bool {
+		busy, _, _ := v.aiStateSnapshot()
+		return !busy && len(v.AIModels) == 1
+	})
+
+	if proxyCalls.Load() != 0 {
+		t.Fatalf("proxy calls = %d, want 0 for a loopback AI endpoint", proxyCalls.Load())
+	}
+	if len(v.AIModels) != 1 || v.AIModels[0] != "local-model" {
+		t.Fatalf("models = %v, want [local-model]", v.AIModels)
+	}
+	if !tt.HasText("已获取 1 个模型") {
+		t.Fatalf("card texts = %q, want the fetch success notice", tt.Texts())
+	}
+}
+
 func TestAISettingCardFetchErrorShowsNotice(t *testing.T) {
 	settings := openAITestSettings(t)
 	var calls atomic.Int32

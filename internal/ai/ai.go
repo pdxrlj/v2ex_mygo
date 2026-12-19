@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"net/url"
 	"sort"
 	"strings"
@@ -70,8 +72,10 @@ func NormalizeBaseURL(raw string) (string, error) {
 }
 
 // NewClient returns a client for baseURL, authenticating with apiKey when it
-// is not empty (local services often need no key). Requests are routed
-// through proxy when one is set.
+// is not empty (local services often need no key). Requests to remote
+// endpoints are routed through proxy when one is set; loopback endpoints
+// such as localhost and 127.0.0.1 are always reached directly, because HTTP
+// proxies commonly reject tunneling back to the local machine with 502.
 func NewClient(baseURL, apiKey, proxy string) (*Client, error) {
 	base, err := NormalizeBaseURL(baseURL)
 	if err != nil {
@@ -91,10 +95,45 @@ func NewClient(baseURL, apiKey, proxy string) (*Client, error) {
 		httpClient.SetHeader("Authorization", "Bearer "+key)
 	}
 	if proxy = strings.TrimSpace(proxy); proxy != "" {
-		httpClient.SetProxy(proxy)
+		if err := setProxyBypassingLoopback(httpClient, proxy); err != nil {
+			return nil, err
+		}
 	}
 
 	return &Client{baseURL: base, apiKey: strings.TrimSpace(apiKey), http: httpClient}, nil
+}
+
+// setProxyBypassingLoopback installs proxy as the transport proxy for remote
+// requests while returning nil for loopback hosts. A fixed proxy URL would
+// otherwise send local AI requests to the app's HTTP proxy, which answers
+// 502 Bad Gateway instead of forwarding them back to the local service.
+func setProxyBypassingLoopback(httpClient *resty.Client, proxy string) error {
+	proxyURL, err := url.Parse(proxy)
+	if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
+		return errors.New("代理地址格式不正确")
+	}
+	transport, err := httpClient.Transport()
+	if err != nil {
+		return fmt.Errorf("配置代理失败：%w", err)
+	}
+	transport.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req != nil && req.URL != nil && isLoopbackHost(req.URL.Hostname()) {
+			return nil, nil
+		}
+		return proxyURL, nil
+	}
+	return nil
+}
+
+// isLoopbackHost reports whether host names the local machine, including
+// localhost, its reserved .localhost subdomains and IPv4/IPv6 loopback IPs.
+func isLoopbackHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // shouldRetry retries a dropped connection or a transient server failure

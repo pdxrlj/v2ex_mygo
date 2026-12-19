@@ -107,6 +107,112 @@ func TestListModelsWithoutKeyOmitsAuthorization(t *testing.T) {
 	}
 }
 
+func TestClientBypassesProxyForLoopback(t *testing.T) {
+	var proxyCalls atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalls.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxySrv.Close()
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"local-model"}]}`)
+		case "/v1/chat/completions":
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"本地总结"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+
+	client, err := NewClient(backend.URL+"/v1", "", proxySrv.URL)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	models, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0] != "local-model" {
+		t.Errorf("models = %v, want [local-model]", models)
+	}
+	summary, err := client.Chat(context.Background(), "local-model", []Message{{Role: "user", Content: "hi"}})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if summary != "本地总结" {
+		t.Errorf("Chat = %q, want 本地总结", summary)
+	}
+	if calls := proxyCalls.Load(); calls != 0 {
+		t.Errorf("proxy received %d requests, want 0 for loopback endpoints", calls)
+	}
+}
+
+func TestClientUsesProxyForRemoteEndpoint(t *testing.T) {
+	var proxyCalls atomic.Int32
+	var gotHost, gotPath string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalls.Add(1)
+		gotHost, gotPath = r.Host, r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"remote-model"}]}`)
+	}))
+	defer proxySrv.Close()
+
+	client, err := NewClient("http://api.example.test/v1", "", proxySrv.URL)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	models, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 1 || models[0] != "remote-model" {
+		t.Errorf("models = %v, want [remote-model]", models)
+	}
+	if proxyCalls.Load() != 1 {
+		t.Errorf("proxy calls = %d, want 1", proxyCalls.Load())
+	}
+	if gotHost != "api.example.test" || gotPath != "/v1/models" {
+		t.Errorf("proxy request = host %q path %q, want api.example.test /v1/models", gotHost, gotPath)
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{host: "localhost", want: true},
+		{host: "LOCALHOST", want: true},
+		{host: "localhost.", want: true},
+		{host: "ai.localhost", want: true},
+		{host: "127.0.0.1", want: true},
+		{host: "127.8.9.10", want: true},
+		{host: "::1", want: true},
+		{host: "::ffff:127.0.0.1", want: true},
+		{host: "api.openai.com", want: false},
+		{host: "localhost.example.com", want: false},
+		{host: "192.168.1.10", want: false},
+		{host: "0.0.0.0", want: false},
+		{host: "", want: false},
+	}
+	for _, tc := range cases {
+		if got := isLoopbackHost(tc.host); got != tc.want {
+			t.Errorf("isLoopbackHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}
+
+func TestNewClientRejectsMalformedProxy(t *testing.T) {
+	if _, err := NewClient("https://api.example.com/v1", "", "localhost:7890"); err == nil {
+		t.Fatal("NewClient accepted a proxy URL without a scheme")
+	}
+}
+
 func TestListModelsAPIErrorIsNotRetried(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
