@@ -100,6 +100,7 @@ func OpenTopicWindow(v *View, topic api.TopicInfo) {
 	// from clearing its successor.
 	tw.win.OnClosed(func() {
 		tw.stopInvalidate()
+		tw.cancelAISummary()
 		topicWindowMu.Lock()
 		if topicWindow == tw.win {
 			topicWindow = nil
@@ -172,6 +173,22 @@ type TopicWindow struct {
 
 	// lightbox is the picture shown over the window, or nil when none is.
 	lightbox *lightbox
+
+	// aiOpen shows the AI summary dialog over the window. The UI thread owns
+	// aiOpen, aiLoading, aiText, aiErr, aiModel and aiReplyCount; aiMu guards
+	// the request's cancel and epoch and the outcome the background request
+	// leaves for the UI thread. aiEpoch drops an outcome after the dialog
+	// closes, a request is replaced or the window closes.
+	aiOpen       bool
+	aiLoading    bool
+	aiText       string
+	aiErr        string
+	aiModel      string
+	aiReplyCount int
+	aiMu         sync.Mutex
+	aiEpoch      int
+	aiCancel     func()
+	aiPending    *aiSummaryOutcome
 
 	bodyScroll  ui.ScrollState
 	replyScroll ui.ScrollState
@@ -301,6 +318,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 		t.replyPreviewTab = 0
 		t.replyTo = ""
 	}
+	t.applyAISummaryOutcome()
 
 	th := c.Theme()
 	ui.Column(c).Fill().Background(th.Surface).Children(func() {
@@ -388,6 +406,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 	}
 
 	t.pictureOverlay(c)
+	t.aiSummaryModal(c)
 }
 
 // topicNavHeight is the window's own title bar, which replaces the system's.
@@ -886,6 +905,8 @@ func (t *TopicWindow) header(c *ui.Context) {
 						topic.Replies, topic.Stars, topic.Thanks)
 				ui.Text(c, meta).FontSize(11).TextColor(th.TextMuted)
 			})
+
+			aiSummaryHeaderButton(c, "AI 总结", t.openAISummary)
 
 			t.subscriptionHeaderButton(c)
 

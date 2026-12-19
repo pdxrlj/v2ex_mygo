@@ -845,12 +845,13 @@ func (v *View) settingsPanel(c *ui.Context) {
 		Gap(14).
 		Children(func() {
 			ui.Text(c, "系统设置").FontSize(20).FontWeight(700).TextColor(t.Text)
-			ui.Text(c, "Token、网页登录、代理、通知、更新与本地数据设置。").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "Token、网页登录、代理、AI 模型、通知、更新与本地数据设置。").FontSize(12).TextColor(t.TextMuted)
 			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 
 			v.tokenSettingRow(c)
 			v.webSessionCard(c)
 			v.proxySettingRow(c)
+			v.aiSettingCard(c)
 			v.notificationPollSettingRow(c)
 			v.subscriptionSettingRow(c)
 			v.autoStartSettingRow(c)

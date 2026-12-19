@@ -215,6 +215,12 @@ func windowButton(c *ui.Context, icon *ui.SVG, label string, action func()) {
 }
 
 func headerButton(c *ui.Context, icon *ui.SVG, label string, action func()) {
+	headerButtonIcon(c, label, action, func() ui.Element {
+		return ui.Icon(c, icon).FontSize(17).TextColor(c.Theme().TextMuted)
+	})
+}
+
+func headerButtonIcon(c *ui.Context, label string, action func(), icon func() ui.Element) {
 	t := c.Theme()
 	var button ui.Element
 	button = ui.ButtonBase(c).Label(label).Size(32, 32).Radius(6).
@@ -226,7 +232,7 @@ func headerButton(c *ui.Context, icon *ui.SVG, label string, action func()) {
 			}
 		}).
 		Children(func() {
-			ui.Icon(c, icon).FontSize(17).TextColor(t.TextMuted)
+			icon()
 		})
 	button.OnClick(action)
 }

@@ -175,16 +175,20 @@ func (v *View) navItem(c *ui.Context, id, label string, icon *ui.SVG, count stri
 		Label(label).FillWidth().Radius(6).
 		AlignItems(ui.Center).
 		Background(background)
+	// Compact rail: the icon keeps its center, and the unread or update mark
+	// is a small dot pinned to the icon's top-right corner instead of sitting
+	// beside it, so adding a badge cannot shift the icon off-center.
 	if compact {
 		item.Height(38).Center().Children(func() {
-			if badge {
-				ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon).FontSize(18).TextColor(iconColor)
-					ui.Box(c).Size(6, 6).Radius(3).Background(t.Accent)
-				})
-				return
-			}
-			ui.Icon(c, icon).FontSize(18).TextColor(iconColor)
+			ui.Box(c).Size(18, 18).Children(func() {
+				ui.Icon(c, icon).FontSize(18).TextColor(iconColor)
+				if badge {
+					ui.Box(c).Absolute().Top(-2).Right(-2).
+						Size(6, 6).Radius(3).
+						Background(t.Accent).
+						IgnoreInput(true)
+				}
+			})
 		})
 	} else {
 		item.Height(34).Padding(0, 8).Gap(8).Children(func() {

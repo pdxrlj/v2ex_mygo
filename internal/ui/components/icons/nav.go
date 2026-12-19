@@ -91,6 +91,19 @@ var AlertCircle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 // ArrowUpRight is an arrow leaving a corner, for opening the release page.
 var ArrowUpRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>`))
 
+// SparklesPathData are the strokes of Sparkles in its 24×24 viewBox: the
+// four-pointed star, the big twinkle at its top right and the small one at
+// its bottom left. The animated AI sparkle paints the same paths with a
+// moving colour gradient instead of a flat colour.
+const (
+	SparklesStarPath         = "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
+	SparklesBigTwinklePath   = "M20 3v4M22 5h-4"
+	SparklesSmallTwinklePath = "M4 17v2M5 18H3"
+)
+
+// Sparkles is a cluster of four-pointed stars, for the AI topic summary.
+var Sparkles = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="` + SparklesStarPath + `"/><path d="` + SparklesBigTwinklePath + `"/><path d="` + SparklesSmallTwinklePath + `"/></svg>`))
+
 // PanelLeftClose is a sidebar with an arrow pointing in, for collapsing the
 // left navigation rail.
 var PanelLeftClose = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>`))

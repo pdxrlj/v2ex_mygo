@@ -65,6 +65,21 @@ const ListWidthKey = "node_list_width"
 // navigation rail ("1") or left it expanded ("0").
 const SidebarCollapsedKey = "sidebar_collapsed"
 
+// AIBaseURLKey is the OpenAI-compatible API root the AI summary feature
+// sends requests to, such as https://api.openai.com/v1.
+const AIBaseURLKey = "ai_base_url"
+
+// AIAPIKey stores the AI service's API key, DPAPI encrypted and base64
+// encoded, the way WebCookieKey stores the web session.
+const AIAPIKey = "ai_api_key"
+
+// AIModelKey is the model name the AI summary requests.
+const AIModelKey = "ai_model"
+
+// AIModelsKey caches the last model list the endpoint returned, as JSON, so
+// the settings card can offer choices after a restart without asking again.
+const AIModelsKey = "ai_models"
+
 // Settings is the repository of the app's small key-value settings.
 type Settings struct {
 	db *sql.DB

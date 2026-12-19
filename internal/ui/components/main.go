@@ -240,6 +240,10 @@ type View struct {
 	// reminders already on the site count as read, not as a flood of unread.
 	notifSeenID  int
 	notifSeenSet bool
+	// notifViewing is true while the messages page is the visible section,
+	// so a poll that finishes while the member is reading it marks the new
+	// reminders read instead of raising a badge for a page already on screen.
+	notifViewing bool
 	// notifOnce starts the poll on the first frame, and not again after.
 	notifOnce sync.Once
 
@@ -252,6 +256,28 @@ type View struct {
 	nodesFetching bool
 	nodesLoaded   bool
 	nodesErr      string
+
+	// AI is the settings card's OpenAI-compatible connection: AIBaseURL,
+	// AIAPIKey and AIModel are the applied values the topic summary uses,
+	// while the *Input fields and AIAPIKeyVisible are the card's draft.
+	// AIModels caches the model list the endpoint last returned. aiMu guards
+	// the background model fetch and the outcome waiting for the UI thread
+	// to apply; aiEpoch drops an outcome of a superseded fetch.
+	AIBaseURL       string
+	AIBaseURLInput  string
+	AIAPIKey        string
+	AIAPIKeyInput   string
+	AIAPIKeyVisible bool
+	AIModel         string
+	AIModelInput    string
+	AIModels        []string
+	aiMu            sync.Mutex
+	aiBusy          bool
+	aiNotice        string
+	aiNoticeOK      bool
+	aiEpoch         int
+	aiCancel        func()
+	aiPending       *aiFetchOutcome
 
 	// upd is the settings page's "software update" state, which updMu
 	// guards: checks and installs finish on background goroutines. updOnce
@@ -312,6 +338,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 	pollEnabled, pollSeconds := loadNotificationPollSettings(settingsRepo)
 	webCookie, autoSignIn := loadWebSettings(settingsRepo)
 	webStatus := loadWebStatus(settingsRepo)
+	aiCfg := loadAISettings(settingsRepo)
 	subPollSeconds := loadSubscriptionPollInterval(settingsRepo)
 	autoStart, _ := autostart.Enabled()
 	sidebarCollapsed := false
@@ -334,6 +361,13 @@ func NewView(client *api.Client, proxyURL string) *View {
 		AutoStart:         autoStart,
 		SidebarCollapsed:  sidebarCollapsed,
 		TopicSort:         api.SearchByRelevance,
+		AIBaseURL:         aiCfg.baseURL,
+		AIBaseURLInput:    aiCfg.baseURL,
+		AIAPIKey:          aiCfg.apiKey,
+		AIAPIKeyInput:     aiCfg.apiKey,
+		AIModel:           aiCfg.model,
+		AIModelInput:      aiCfg.model,
+		AIModels:          aiCfg.models,
 		nodeLayout:        layout,
 		listWidth:         loadListWidth(settingsRepo),
 		notifSeenID:       notifSeen,
@@ -360,6 +394,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 // node list and the detail, side by side.
 func (v *View) Draw(c *ui.Context) {
 	useAppTheme(c)
+	v.applyAIFetchOutcome()
 
 	// ShowToast runs while a build is in progress or from background
 	// work, when there is no context to queue on; show what it queued

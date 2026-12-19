@@ -58,13 +58,20 @@ func loadNotificationPollSettings(settings *repo.Settings) (bool, int) {
 	return enabled, seconds
 }
 
-// setNav switches the visible section, marking the messages page read once
-// the user leaves it. Opening settings makes no network request: its card
-// shows the saved reading, and the automatic check-in handles a new day.
+// setNav switches the visible section and marks the messages page read as
+// soon as it is opened, so its unread marker clears without needing to leave
+// the page first. Opening settings makes no network request: its card shows
+// the saved reading, and the automatic check-in handles a new day.
 func (v *View) setNav(id string) {
 	previous := v.Nav
 	v.Nav = id
-	if previous == "messages" && id != "messages" {
+	viewing := id == "messages"
+
+	v.notifMu.Lock()
+	v.notifViewing = viewing
+	v.notifMu.Unlock()
+
+	if viewing || (previous == "messages" && id != "messages") {
 		v.markNotificationsSeen()
 	}
 }
@@ -295,7 +302,7 @@ func (v *View) fetchNotifications() {
 	v.notifMu.Lock()
 	v.notifLoading = false
 	v.notifLoaded = true
-	baseline := false
+	saveSeen := false
 	if err != nil {
 		v.notifErr = "获取消息失败"
 	} else {
@@ -304,24 +311,23 @@ func (v *View) fetchNotifications() {
 		if !v.notifSeenSet {
 			// First successful read: the reminders already on the site are
 			// read, so the badge counts what arrives from now on. An empty
-			// page still sets the baseline, or a new account's first
-			// reminder would arrive without a badge.
-			newest := 0
-			for _, n := range items {
-				if n.ID > newest {
-					newest = n.ID
-				}
-			}
-			v.notifSeenID = newest
+			// page still sets the baseline, so a new account's first
+			// reminder would not go unnoticed.
+			v.notifSeenID = newestNotificationID(items)
 			v.notifSeenSet = true
-			baseline = true
+			saveSeen = true
+		} else if v.notifViewing {
+			// The messages page is open, so reminders arriving now are
+			// already being looked at; mark them read at once rather than
+			// keeping the badge until the member leaves the page.
+			saveSeen = v.advanceNotificationSeenLocked()
 		}
 	}
+	seen := v.notifSeenID
 	v.notifMu.Unlock()
 
-	if baseline {
-		_ = v.SettingsRepo.Set(repo.NotificationsSeenKey,
-			strconv.Itoa(v.notificationSeenID()))
+	if saveSeen {
+		v.saveNotificationsSeen(seen)
 	}
 
 	v.invalidate()
@@ -372,25 +378,49 @@ func (v *View) notificationSeenID() int {
 	return v.notifSeenID
 }
 
+// newestNotificationID returns the largest reminder id on the page, or zero
+// for an empty page.
+func newestNotificationID(items []api.Notification) int {
+	newest := 0
+	for _, n := range items {
+		if n.ID > newest {
+			newest = n.ID
+		}
+	}
+	return newest
+}
+
+// advanceNotificationSeenLocked moves the read marker past every loaded
+// reminder, reporting whether it changed. The caller holds notifMu.
+func (v *View) advanceNotificationSeenLocked() bool {
+	newest := newestNotificationID(v.notifications)
+	if newest <= v.notifSeenID {
+		return false
+	}
+	v.notifSeenID = newest
+	v.notifSeenSet = true
+	return true
+}
+
+// saveNotificationsSeen stores the read marker so the next start keeps what
+// the member has already seen read.
+func (v *View) saveNotificationsSeen(seen int) {
+	if v.SettingsRepo == nil {
+		return
+	}
+	_ = v.SettingsRepo.Set(repo.NotificationsSeenKey, strconv.Itoa(seen))
+}
+
 // markNotificationsSeen records the newest reminder as read and saves it, so
 // the badge clears and the next start keeps the newest page read.
 func (v *View) markNotificationsSeen() {
 	v.notifMu.Lock()
+	changed := v.advanceNotificationSeenLocked()
 	seen := v.notifSeenID
-	for _, n := range v.notifications {
-		if n.ID > seen {
-			seen = n.ID
-		}
-	}
-	changed := seen != v.notifSeenID
-	if changed {
-		v.notifSeenID = seen
-		v.notifSeenSet = true
-	}
 	v.notifMu.Unlock()
 
 	if changed {
-		_ = v.SettingsRepo.Set(repo.NotificationsSeenKey, strconv.Itoa(seen))
+		v.saveNotificationsSeen(seen)
 	}
 }
 
