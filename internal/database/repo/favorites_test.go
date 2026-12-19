@@ -121,6 +121,18 @@ func TestFavoritesOrder(t *testing.T) {
 		}
 	}
 
+	// Pin the timestamps so a slow CI crossing a second boundary cannot
+	// turn the tie-break assertion into a flaky failure. macos is newest,
+	// while go and python tie and fall back to the node name.
+	if _, err := favs.db.Exec(`UPDATE favorites SET created_at = CASE node_name
+		WHEN 'go' THEN 100
+		WHEN 'python' THEN 100
+		WHEN 'macos' THEN 200
+		ELSE 0
+	END`); err != nil {
+		t.Fatalf("pin favorite timestamps: %v", err)
+	}
+
 	list, err := favs.Favorites()
 	if err != nil {
 		t.Fatalf("Favorites: %v", err)
@@ -129,9 +141,7 @@ func TestFavoritesOrder(t *testing.T) {
 		t.Fatalf("got %d favorites, want 3", len(list))
 	}
 
-	// Rows added within the same second tie on created_at and fall back to
-	// the node name, which keeps the order stable between frames.
-	for i, want := range []string{"go", "macos", "python"} {
+	for i, want := range []string{"macos", "go", "python"} {
 		if list[i].NodeName != want {
 			t.Errorf("favorites[%d] = %q, want %q", i, list[i].NodeName, want)
 		}
