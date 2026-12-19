@@ -175,20 +175,25 @@ type TopicWindow struct {
 	lightbox *lightbox
 
 	// aiOpen shows the AI summary dialog over the window. The UI thread owns
-	// aiOpen, aiLoading, aiText, aiErr, aiModel and aiReplyCount; aiMu guards
-	// the request's cancel and epoch and the outcome the background request
+	// aiOpen, aiLoading, aiText, aiErr, aiModel, aiReplyCount, aiSummary,
+	// aiFallback, aiCommenters and aiCommentsCollapsed; aiMu guards the
+	// request's cancel and epoch and the outcome the background request
 	// leaves for the UI thread. aiEpoch drops an outcome after the dialog
 	// closes, a request is replaced or the window closes.
-	aiOpen       bool
-	aiLoading    bool
-	aiText       string
-	aiErr        string
-	aiModel      string
-	aiReplyCount int
-	aiMu         sync.Mutex
-	aiEpoch      int
-	aiCancel     func()
-	aiPending    *aiSummaryOutcome
+	aiOpen              bool
+	aiLoading           bool
+	aiText              string
+	aiErr               string
+	aiModel             string
+	aiReplyCount        int
+	aiSummary           *aiSummaryResult
+	aiFallback          string
+	aiCommenters        map[string]string
+	aiCommentsCollapsed bool
+	aiMu                sync.Mutex
+	aiEpoch             int
+	aiCancel            func()
+	aiPending           *aiSummaryOutcome
 
 	bodyScroll  ui.ScrollState
 	replyScroll ui.ScrollState

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 总结弹窗 · 三个展示方向</title>
+<!--
+  assumptions:
+  - 入口页，用于并排了解三个方向并打开完整 HTML 原型。
+  - 原型正文为示例文本，主题标题取自真实截图。
+-->
+<style>
+  :root {
+    --bg: #18181b;
+    --surface: #202024;
+    --border: #3f3f46;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --blue: #60a5fa;
+    --amber: #fbbf24;
+    --green: #34d399;
+    --violet: #c084fc;
+    --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 480px at 80% -10%, rgba(59,130,246,.12), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 54px 28px 60px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  .kicker { font-size: 12px; font-weight: 700; color: var(--blue); letter-spacing: .12em; margin-bottom: 10px; }
+  h1 { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.22; letter-spacing: -.02em; font-weight: 800; }
+  .sub { margin: 14px 0 0; max-width: 680px; font-size: 14px; line-height: 1.75; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 34px; }
+  .card {
+    display: flex; flex-direction: column;
+    background: var(--surface);
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 16px;
+    padding: 22px 20px 18px;
+    min-height: 300px;
+    text-decoration: none;
+    color: inherit;
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+  }
+  .card:hover { transform: translateY(-3px); border-color: rgba(255,255,255,.2); box-shadow: 0 18px 46px rgba(0,0,0,.34); }
+  .card-top { display: flex; align-items: center; gap: 9px; margin-bottom: 18px; }
+  .letter {
+    width: 28px; height: 28px; border-radius: 8px;
+    display: grid; place-items: center;
+    font-size: 12px; font-weight: 800;
+    background: rgba(255,255,255,.08); color: #e4e4e7;
+  }
+  .card.a .letter { background: rgba(96,165,250,.16); color: var(--blue); }
+  .card.b .letter { background: rgba(52,211,153,.14); color: var(--green); }
+  .card.c .letter { background: rgba(192,132,252,.14); color: var(--violet); }
+  .tag { font-size: 11px; color: var(--dim); margin-left: auto; }
+  h2 { margin: 0 0 8px; font-size: 21px; letter-spacing: -.01em; }
+  .desc { margin: 0 0 16px; font-size: 13px; line-height: 1.7; color: #c4c4cd; }
+  .sample {
+    margin: 0 0 20px; padding: 13px 14px; border-radius: 10px;
+    background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06);
+    line-height: 1.45;
+  }
+  .sample .small { display: block; font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+  .sample .big { font-weight: 800; }
+  .a .big { color: var(--amber); font-size: 22px; }
+  .b .big { color: var(--green); font-size: 20px; }
+  .c .big { color: var(--violet); font-size: 21px; }
+  .points { list-style: none; margin: 0 0 20px; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 12px; line-height: 1.55; color: #a9a9b3; }
+  .points li::before { content: "·"; margin-right: 6px; color: var(--dim); }
+  .open { margin-top: auto; display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 700; color: #f4f4f5; padding-top: 13px; border-top: 1px solid rgba(255,255,255,.07); }
+  .open span:last-child { font-size: 16px; color: var(--muted); transition: transform .18s ease; }
+  .card:hover .open span:last-child { transform: translateX(3px); }
+  .foot { margin-top: 22px; font-size: 12px; line-height: 1.7; color: var(--dim); }
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: 1fr; }
+    .card { min-height: 0; }
+    body { padding: 34px 18px 40px; }
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="kicker">AI 总结弹窗 · 原型演示</div>
+    <h1>三个展示方向，三种抓重点的方式</h1>
+    <p class="sub">同一个主题、同一份总结内容。点开任意一个方向查看完整弹窗效果；每个页面顶部都可切换另外两个方向，支持关闭、Esc 与“重新生成”交互演示。</p>
+
+    <div class="grid">
+      <a class="card a" href="direction-a-brief.html">
+        <div class="card-top"><span class="letter">A</span><span class="tag">结论先行</span></div>
+        <h2>一页速读</h2>
+        <p class="desc">先用一块结论区把“该怎么办”说透，再按主题 / 评论顺序展开。重点词直接嵌在句子里，用字号和颜色拉出层次。</p>
+        <div class="sample">
+          <span class="small">第一眼先看到</span>
+          <span class="big">先面试试水，别裸辞</span>
+        </div>
+        <ul class="points">
+          <li>单一阅读动线，最接近现有总结习惯</li>
+          <li>核心结论 33px，句内重点 16–21px</li>
+          <li>适合大多数帖子，迁移成本最低</li>
+        </ul>
+        <div class="open"><span>查看方向 A</span><span>→</span></div>
+      </a>
+
+      <a class="card b" href="direction-b-cards.html">
+        <div class="card-top"><span class="letter">B</span><span class="tag">要点卡片</span></div>
+        <h2>卡片速览</h2>
+        <p class="desc">把事实和观点拆成独立卡片，每张卡片只讲一件事：大号关键词 + 一行解释 + 语义标签，扫标题就能掌握全貌。</p>
+        <div class="sample">
+          <span class="small">第一眼先看到</span>
+          <span class="big">先面试，别裸辞</span>
+        </div>
+        <ul class="points">
+          <li>信息分组最清晰，适合快速扫读</li>
+          <li>关键词独立成行，最大 28px</li>
+          <li>“共识 / 分歧 / 提醒”标签帮助分类</li>
+        </ul>
+        <div class="open"><span>查看方向 B</span><span>→</span></div>
+      </a>
+
+      <a class="card c" href="direction-c-index.html">
+        <div class="card-top"><span class="letter">C</span><span class="tag">关键词索引</span></div>
+        <h2>大字索引</h2>
+        <p class="desc">左侧是大号彩色关键词，右侧是一句解释，像一份重点索引。关键词按重要度使用不同字号，颜色承担语义。</p>
+        <div class="sample">
+          <span class="small">第一眼先看到</span>
+          <span class="big">先面试 · 别裸辞</span>
+        </div>
+        <ul class="points">
+          <li>字号反差最强，视觉冲击力最大</li>
+          <li>左列 15–31px，右列解释保持稳定 13px</li>
+          <li>适合“只想扫重点、不想读段落”时</li>
+        </ul>
+        <div class="open"><span>查看方向 C</span><span>→</span></div>
+      </a>
+    </div>
+
+    <p class="foot">说明：原生应用最终需要用 <code>RichText / Span</code> 实现，建议让模型直接输出结构化要点（结论、关键词、解释、语义色、重要度），不再只输出 Markdown 文本。演示中的总结正文为原型示例，主题标题取自真实截图。</p>
+  </main>
+</body>
+</html>

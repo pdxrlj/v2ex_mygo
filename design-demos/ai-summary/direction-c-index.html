@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 总结方向 C · 关键词索引</title>
+<!--
+  assumptions:
+  - 按 mygo 深色主题制作，模拟 690px 桌面弹窗。
+  - 主题标题取自真实截图；总结正文为原型示例文本，用于检查信息层级，不代表原帖事实。
+  - 正式实现时由模型输出结构化要点（关键词、解释、语气、重要度），
+    左侧关键词用 ui.RichText 多字号/多颜色 span，右侧解释用普通 Text。
+-->
+<style>
+  :root {
+    --bg: #18181b;
+    --surface: #27272a;
+    --border: #3f3f46;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --dim: #71717a;
+    --blue: #60a5fa;
+    --amber: #fbbf24;
+    --green: #34d399;
+    --violet: #c084fc;
+    --rose: #fb7185;
+    --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .app {
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(900px 500px at 78% 12%, rgba(59, 130, 246, 0.08), transparent 65%),
+      #1c1c20;
+    color: #b9b9c2;
+    filter: saturate(0.75);
+  }
+  .app-top {
+    height: 54px;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 28px; font-size: 13px;
+  }
+  .app-logo { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: #3b82f6; color: white; font-weight: 800; font-size: 14px; }
+  .app-crumb { color: #8c8c96; }
+  .app-crumb b { color: #d4d4d8; font-weight: 600; }
+  .app-cols {
+    display: grid; grid-template-columns: 1.15fr 1fr;
+    height: calc(100% - 54px); padding: 34px 46px 0; gap: 46px;
+  }
+  .ghost-title { font-size: 34px; line-height: 1.3; font-weight: 700; color: #e4e4e7; margin: 0 0 14px; letter-spacing: -.02em; }
+  .ghost-meta { font-size: 12px; color: #7c7c87; margin-bottom: 26px; }
+  .ghost-line { height: 14px; border-radius: 4px; background: rgba(255,255,255,.065); margin: 12px 0; }
+  .ghost-line.w82 { width: 82%; } .ghost-line.w64 { width: 64%; } .ghost-line.w91 { width: 91%; }
+  .ghost-panel { border: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.025); border-radius: 12px; height: 210px; margin-top: 26px; padding: 18px; }
+  .reply-title { font-size: 14px; font-weight: 700; color: #d4d4d8; margin-bottom: 20px; }
+  .ghost-reply { display: flex; gap: 12px; margin-bottom: 22px; }
+  .ghost-avatar { width: 30px; height: 30px; border-radius: 50%; background: rgba(255,255,255,.12); flex: none; }
+  .ghost-reply-lines { flex: 1; }
+  .ghost-reply-lines div:first-child { width: 26%; height: 9px; background: rgba(255,255,255,.14); border-radius: 3px; margin: 3px 0 11px; }
+  .ghost-reply-lines div:last-child { width: 88%; height: 12px; background: rgba(255,255,255,.07); border-radius: 4px; }
+
+  .scrim { position: fixed; inset: 0; background: rgba(9, 9, 11, 0.68); backdrop-filter: blur(2.5px); }
+
+  .demo-bar {
+    position: fixed; z-index: 30; top: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 4px; padding: 4px;
+    border-radius: 999px; background: rgba(24, 24, 27, .86);
+    border: 1px solid rgba(255,255,255,.12); box-shadow: 0 8px 24px rgba(0,0,0,.28);
+    backdrop-filter: blur(10px); font-size: 12px; white-space: nowrap;
+  }
+  .demo-bar span { color: var(--dim); padding: 0 8px 0 10px; }
+  .demo-bar a { color: #c7c7d0; text-decoration: none; padding: 7px 11px; border-radius: 999px; transition: background .15s, color .15s; }
+  .demo-bar a:hover { background: rgba(255,255,255,.08); color: white; }
+  .demo-bar a.active { background: #f4f4f5; color: #18181b; font-weight: 700; }
+
+  .modal-wrap { position: fixed; z-index: 20; inset: 0; display: flex; align-items: center; justify-content: center; padding: 70px 20px 24px; }
+  .modal-wrap[hidden] { display: none; }
+  .summary-modal {
+    width: min(700px, 100%);
+    max-height: calc(100vh - 94px);
+    overflow: auto;
+    background: #1f1f23;
+    border: 1px solid rgba(255,255,255,.11);
+    border-radius: 16px;
+    box-shadow: 0 28px 90px rgba(0,0,0,.62), 0 2px 8px rgba(0,0,0,.4);
+    padding: 22px 26px 18px;
+  }
+  .summary-modal::-webkit-scrollbar { width: 8px; }
+  .summary-modal::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 8px; }
+
+  .modal-head { display: flex; align-items: center; gap: 9px; margin-bottom: 15px; }
+  .spark { width: 22px; height: 22px; flex: none; filter: drop-shadow(0 0 7px rgba(96,165,250,.42)); }
+  .modal-title { font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+  .model-pill { margin-left: 2px; font-size: 11px; color: #9ca3af; background: rgba(255,255,255,.055); border: 1px solid rgba(255,255,255,.075); padding: 3px 8px; border-radius: 999px; }
+  .icon-btn { margin-left: auto; width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: #a1a1aa; cursor: pointer; transition: background .15s, color .15s; }
+  .icon-btn:hover { background: rgba(255,255,255,.08); color: white; }
+  .icon-btn svg { width: 17px; height: 17px; }
+
+  .context-row { margin-bottom: 15px; }
+  .context-title { font-size: 12.5px; font-weight: 600; color: #d4d4d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .context-meta { margin-top: 5px; font-size: 11.5px; color: var(--dim); }
+  .divider { height: 1px; background: rgba(255,255,255,.09); margin: 0 0 6px; }
+
+  /* ---------- direction C: keyword index ---------- */
+  .summary-body { transition: opacity .18s ease; }
+  .summary-modal.is-loading .summary-body { opacity: .3; }
+
+  .index-group { padding-top: 15px; }
+  .index-group + .index-group { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.08); }
+  .group-head { display: flex; align-items: center; gap: 9px; margin-bottom: 4px; }
+  .group-title { font-size: 12px; font-weight: 750; color: #9a9aa5; letter-spacing: .1em; }
+  .group-note { font-size: 11px; color: #666671; }
+  .group-rule { flex: 1; height: 1px; background: rgba(255,255,255,.06); }
+
+  .index-row {
+    display: grid;
+    grid-template-columns: 164px 1fr;
+    gap: 20px;
+    align-items: start;
+    padding: 12px 4px 12px 0;
+    border-bottom: 1px solid rgba(255,255,255,.055);
+  }
+  .index-row:last-child { border-bottom: 0; padding-bottom: 5px; }
+  .kw-cell {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 7px;
+    row-gap: 1px;
+    line-height: 1.12;
+    padding-top: 1px;
+  }
+  .kw-word {
+    font-weight: 800;
+    letter-spacing: .015em;
+    white-space: nowrap;
+    line-height: 1.12;
+  }
+  .kw-sub {
+    font-weight: 700;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    opacity: .78;
+    line-height: 1.2;
+  }
+  .t-blue { color: var(--blue); }
+  .t-amber { color: var(--amber); }
+  .t-green { color: var(--green); }
+  .t-violet { color: var(--violet); }
+  .t-rose { color: var(--rose); }
+  .f-31 { font-size: 31px; }
+  .f-29 { font-size: 29px; }
+  .f-26 { font-size: 26px; }
+  .f-24 { font-size: 24px; }
+  .f-22 { font-size: 22px; }
+  .f-19 { font-size: 19px; }
+  .f-17 { font-size: 17px; }
+  .f-15 { font-size: 15px; }
+  .glow-blue { text-shadow: 0 0 22px rgba(96,165,250,.18); }
+  .glow-amber { text-shadow: 0 0 22px rgba(251,191,36,.15); }
+  .glow-green { text-shadow: 0 0 22px rgba(52,211,153,.16); }
+  .glow-violet { text-shadow: 0 0 22px rgba(192,132,252,.15); }
+  .glow-rose { text-shadow: 0 0 22px rgba(251,113,133,.14); }
+
+  .detail-cell {
+    margin: 0;
+    padding-top: 2px;
+    font-size: 13px;
+    line-height: 1.68;
+    color: #c7c7d0;
+  }
+  .detail-cell b {
+    color: #f1f1f4;
+    font-weight: 700;
+  }
+  .detail-cell .hot { color: var(--amber); font-weight: 700; }
+  .detail-cell .ok { color: var(--green); font-weight: 700; }
+
+  .modal-foot { display: flex; align-items: center; gap: 9px; margin-top: 12px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.08); }
+  .disclaimer { flex: 1; font-size: 11px; color: #6f6f7a; }
+  .btn { height: 34px; padding: 0 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: #d4d4d8; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+  .btn:hover { background: rgba(255,255,255,.09); color: white; }
+  .btn.primary { background: #f4f4f5; color: #18181b; border-color: #f4f4f5; }
+  .btn.primary:hover { background: white; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  .reopen { position: fixed; z-index: 25; left: 50%; top: 50%; transform: translate(-50%, -50%); border: 1px solid rgba(255,255,255,.18); background: #27272a; color: #f4f4f5; padding: 12px 18px; border-radius: 10px; font: 600 13px var(--font); cursor: pointer; }
+  .reopen[hidden] { display: none; }
+
+  @media (max-width: 640px) {
+    .app-cols { grid-template-columns: 1fr; padding: 24px 20px 0; }
+    .app-cols > :last-child { display: none; }
+    .ghost-title { font-size: 24px; }
+    .demo-bar span { display: none; }
+    .modal-wrap { padding: 64px 10px 10px; align-items: flex-start; }
+    .summary-modal { padding: 18px 16px 14px; max-height: calc(100vh - 74px); }
+    .index-row { grid-template-columns: 1fr; gap: 5px; padding: 12px 2px; }
+    .kw-cell { padding-top: 0; }
+    .model-pill { display: none; }
+    .f-31 { font-size: 28px; } .f-29 { font-size: 26px; } .f-26 { font-size: 24px; }
+  }
+</style>
+</head>
+<body>
+  <div class="app" aria-hidden="true">
+    <div class="app-top">
+      <div class="app-logo">V</div>
+      <div>V2EX</div>
+      <div class="app-crumb">全部节点 › 职场话题 › <b>主题详情 #1264803</b></div>
+    </div>
+    <div class="app-cols">
+      <div>
+        <h1 class="ghost-title">工作困境，该何去何从(二)</h1>
+        <div class="ghost-meta">2026-12-18 · 87 回复 · 职场话题</div>
+        <div class="ghost-line w91"></div>
+        <div class="ghost-line w82"></div>
+        <div class="ghost-line w64"></div>
+        <div class="ghost-line w91"></div>
+        <div class="ghost-line w82"></div>
+        <div class="ghost-line w64"></div>
+        <div class="ghost-panel">
+          <div class="ghost-line w64" style="margin-top:0"></div>
+          <div class="ghost-line w91"></div>
+          <div class="ghost-line w82"></div>
+        </div>
+      </div>
+      <div>
+        <div class="reply-title">全部回复（87）</div>
+        <div class="ghost-reply"><div class="ghost-avatar"></div><div class="ghost-reply-lines"><div></div><div></div></div></div>
+        <div class="ghost-reply"><div class="ghost-avatar"></div><div class="ghost-reply-lines"><div></div><div></div></div></div>
+        <div class="ghost-reply"><div class="ghost-avatar"></div><div class="ghost-reply-lines"><div></div><div></div></div></div>
+        <div class="ghost-reply"><div class="ghost-avatar"></div><div class="ghost-reply-lines"><div></div><div></div></div></div>
+        <div class="ghost-reply"><div class="ghost-avatar"></div><div class="ghost-reply-lines"><div></div><div></div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <nav class="demo-bar" aria-label="演示方向切换">
+    <span>AI 总结 · 展示方向</span>
+    <a href="direction-a-brief.html">A 结论先行</a>
+    <a href="direction-b-cards.html">B 要点卡片</a>
+    <a class="active" href="direction-c-index.html">C 关键词索引</a>
+  </nav>
+
+  <div class="modal-wrap" id="modalWrap">
+    <section class="summary-modal" id="summaryModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <header class="modal-head">
+        <svg class="spark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="sparkGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#60a5fa"/><stop offset=".5" stop-color="#c084fc"/><stop offset="1" stop-color="#fbbf24"/>
+            </linearGradient>
+          </defs>
+          <path d="M12 2.5l1.9 5.6a2 2 0 0 0 1.2 1.2l5.6 1.9-5.6 1.9a2 2 0 0 0-1.2 1.2L12 19.9l-1.9-5.6a2 2 0 0 0-1.2-1.2L3.3 11.2l5.6-1.9a2 2 0 0 0 1.2-1.2L12 2.5Z" fill="url(#sparkGrad)"/>
+          <path d="M19 16l.7 2.1L21.8 19l-2.1.7L19 21.8l-.7-2.1L16.2 19l2.1-.9L19 16Z" fill="#93c5fd"/>
+        </svg>
+        <span class="modal-title" id="modalTitle">AI 总结</span>
+        <span class="model-pill">glm-5.3</span>
+        <button class="icon-btn" id="closeIcon" type="button" aria-label="关闭 AI 总结">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="context-row">
+        <div class="context-title">工作困境，该何去何从(二)</div>
+        <div class="context-meta">基于主题正文与已加载的 40 条评论生成 · 原型示例文本</div>
+      </div>
+      <div class="divider"></div>
+
+      <div class="summary-body">
+        <section class="index-group">
+          <div class="group-head">
+            <span class="group-title">主题摘要</span>
+            <span class="group-note">3 个关键事实</span>
+            <span class="group-rule"></span>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-blue">
+              <span class="kw-word f-31 glow-blue">稳定</span>
+              <span class="kw-sub f-17">却见顶</span>
+            </div>
+            <p class="detail-cell">工作多年，薪资和成长空间都很难再往上走，<b>留下不甘心</b>。</p>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-amber">
+              <span class="kw-word f-29 glow-amber">机会</span>
+              <span class="kw-sub f-17">伴随风险</span>
+            </div>
+            <p class="detail-cell">创业公司<span class="hot">涨薪可观</span>，但加班强度、业务前景和稳定性仍是未知数。</p>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-violet">
+              <span class="kw-word f-26 glow-violet">家庭</span>
+              <span class="kw-sub f-19">与现金流</span>
+            </div>
+            <p class="detail-cell">责任与房贷摆在眼前，不能只看个人意愿，更怕一步走错。</p>
+          </div>
+        </section>
+
+        <section class="index-group">
+          <div class="group-head">
+            <span class="group-title">评论要点</span>
+            <span class="group-note">4 条值得先看</span>
+            <span class="group-rule"></span>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-green">
+              <span class="kw-word f-31 glow-green">先面试</span>
+              <span class="kw-sub f-19">别裸辞</span>
+            </div>
+            <p class="detail-cell">多数建议先更新简历、出去聊几家，用 <span class="ok">真实 offer</span> 判断自己的市场价值。</p>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-amber">
+              <span class="kw-word f-24 glow-amber">备足</span>
+              <span class="kw-sub f-22">6–12 个月</span>
+              <span class="kw-sub f-15">生活费</span>
+            </div>
+            <p class="detail-cell">先算清家庭现金流，这是要不要变化的前提与<span class="hot">底线</span>。</p>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-rose">
+              <span class="kw-word f-26 glow-rose">时机之争</span>
+              <span class="kw-sub f-15">冲还是稳？</span>
+            </div>
+            <p class="detail-cell">一派认为机会窗口在收窄，该趁早冲；另一派主张先稳住主业，把<b>副业和面试同步跑起来</b>。</p>
+          </div>
+
+          <div class="index-row">
+            <div class="kw-cell t-violet">
+              <span class="kw-word f-26 glow-violet">问清底细</span>
+              <span class="kw-sub f-17">三件事</span>
+            </div>
+            <p class="detail-cell"><b>融资情况、期权兑现、真实加班</b>，别只被涨薪数字吸引。</p>
+          </div>
+        </section>
+      </div>
+
+      <footer class="modal-foot">
+        <div class="disclaimer">内容由 AI 生成，仅供参考 · 演示用示例文本</div>
+        <button class="btn" id="regenBtn" type="button">重新生成</button>
+        <button class="btn primary" id="closeBtn" type="button">关闭</button>
+      </footer>
+    </section>
+  </div>
+
+  <button class="reopen" id="reopenBtn" type="button" hidden>打开 AI 总结弹窗</button>
+
+  <script>
+    (function () {
+      var wrap = document.getElementById('modalWrap');
+      var modal = document.getElementById('summaryModal');
+      var reopen = document.getElementById('reopenBtn');
+      var regen = document.getElementById('regenBtn');
+      var timer = null;
+      function close() { wrap.hidden = true; reopen.hidden = false; }
+      function open() { wrap.hidden = false; reopen.hidden = true; }
+      function regenerate() {
+        if (timer) return;
+        modal.classList.add('is-loading');
+        regen.disabled = true;
+        regen.textContent = '正在重新生成…';
+        timer = setTimeout(function () {
+          modal.classList.remove('is-loading');
+          regen.disabled = false;
+          regen.textContent = '重新生成';
+          timer = null;
+        }, 850);
+      }
+      document.getElementById('closeIcon').addEventListener('click', close);
+      document.getElementById('closeBtn').addEventListener('click', close);
+      reopen.addEventListener('click', open);
+      regen.addEventListener('click', regenerate);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && !wrap.hidden) close();
+      });
+    })();
+  </script>
+</body>
+</html>

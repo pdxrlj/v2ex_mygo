@@ -91,6 +91,12 @@ var AlertCircle = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 // ArrowUpRight is an arrow leaving a corner, for opening the release page.
 var ArrowUpRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>`))
 
+// ChevronDown is a downward chevron, for an expanded section that can fold.
+var ChevronDown = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`))
+
+// ChevronRight is a right-pointing chevron, for a folded section that can open.
+var ChevronRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`))
+
 // SparklesPathData are the strokes of Sparkles in its 24×24 viewBox: the
 // four-pointed star, the big twinkle at its top right and the small one at
 // its bottom left. The animated AI sparkle paints the same paths with a

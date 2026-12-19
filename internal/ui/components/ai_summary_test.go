@@ -48,7 +48,9 @@ func TestBuildAISummaryMessagesIncludesThreadAndStripsPictureURLs(t *testing.T) 
 	if len(messages) != 2 {
 		t.Fatalf("messages = %d, want 2", len(messages))
 	}
-	if messages[0].Role != "system" || !strings.Contains(messages[0].Content, "评论要点") {
+	if messages[0].Role != "system" || !strings.Contains(messages[0].Content, "评论要点") ||
+		!strings.Contains(messages[0].Content, "commenters") ||
+		!strings.Contains(messages[0].Content, "JSON") {
 		t.Fatalf("system message = %+v", messages[0])
 	}
 	if messages[1].Role != "user" {
@@ -222,9 +224,35 @@ func TestAISummaryShowsResultAndRegeneratesWithLatestReplies(t *testing.T) {
 		mu.Unlock()
 
 		call := calls.Add(1)
-		answer := "## 主题摘要\n第一版总结\n\n## 评论要点\n- 第一条评论"
+		answer := `{
+			"verdict": {
+				"conclusion": "先面试试水，别裸辞",
+				"highlights": [{"text": "别裸辞", "tone": "amber", "emphasis": 3}],
+				"detail": "用真实 offer 判断去留",
+				"detail_highlights": [{"text": "真实 offer", "tone": "blue", "emphasis": 2}]
+			},
+			"topic_points": [
+				{"lead": "现状：", "text": "第一版总结", "highlights": []}
+			],
+			"comment_points": [
+				{"text": "第一条评论给出建议", "highlights": [{"text": "第一条评论", "tone": "green", "emphasis": 3}], "commenters": ["bob", "ghost"]}
+			]
+		}`
 		if call > 1 {
-			answer = "## 主题摘要\n第二版总结\n\n## 评论要点\n- 包含新加载的回复"
+			answer = `{
+				"verdict": {
+					"conclusion": "第二版总结",
+					"highlights": [],
+					"detail": "",
+					"detail_highlights": []
+				},
+				"topic_points": [
+					{"lead": "现状：", "text": "第二版总结", "highlights": []}
+				],
+				"comment_points": [
+					{"text": "包含新加载的回复", "highlights": [{"text": "新加载", "tone": "violet", "emphasis": 2}], "commenters": ["carol"]}
+				]
+			}`
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -274,6 +302,41 @@ func TestAISummaryShowsResultAndRegeneratesWithLatestReplies(t *testing.T) {
 	if !tt.HasText("重新生成") {
 		t.Fatalf("dialog texts = %q, want the regenerate action", tt.Texts())
 	}
+	if !tt.HasText("先看结论") || !tt.HasText("先面试试水，别裸辞") {
+		t.Fatalf("dialog texts = %q, want the conclusion-first verdict", tt.Texts())
+	}
+	if !tt.HasText("评论者：@bob") {
+		t.Fatalf("dialog texts = %q, want real commenter attribution", tt.Texts())
+	}
+	if tt.HasText("ghost") {
+		t.Fatalf("dialog texts = %q, leaked a commenter not in the replies", tt.Texts())
+	}
+	if !tt.HasText("第一条评论给出建议") {
+		t.Fatalf("dialog texts = %q, want the comment point", tt.Texts())
+	}
+
+	// The comment points fold away while the conclusion and topic summary
+	// stay visible, then reopen with their commenters.
+	if err := tt.Click("收起评论要点"); err != nil {
+		t.Fatalf("click 收起评论要点: %v", err)
+	}
+	waitForFrame(t, tt, func() bool { return tw.aiCommentsCollapsed })
+	if tt.HasText("第一条评论给出建议") || tt.HasText("@bob") {
+		t.Fatalf("folded dialog still shows comment points: %q", tt.Texts())
+	}
+	if !tt.HasText("先面试试水，别裸辞") {
+		t.Fatalf("folding comments hid the verdict: %q", tt.Texts())
+	}
+	if !tt.HasText("展开评论要点") {
+		t.Fatalf("dialog texts = %q, want the expand action", tt.Texts())
+	}
+	if err := tt.Click("展开评论要点"); err != nil {
+		t.Fatalf("click 展开评论要点: %v", err)
+	}
+	waitForFrame(t, tt, func() bool { return !tw.aiCommentsCollapsed })
+	if !tt.HasText("第一条评论给出建议") || !tt.HasText("@bob") {
+		t.Fatalf("expanded dialog lost comment points: %q", tt.Texts())
+	}
 
 	mu.Lock()
 	first := requests[0]
@@ -313,6 +376,12 @@ func TestAISummaryShowsResultAndRegeneratesWithLatestReplies(t *testing.T) {
 	}
 	if !tt.HasText("基于主题正文与已加载的 2 条评论生成") {
 		t.Fatalf("dialog texts = %q, want the updated reply count", tt.Texts())
+	}
+	if !tt.HasText("评论者：@carol") {
+		t.Fatalf("dialog texts = %q, want the regenerated commenter", tt.Texts())
+	}
+	if tw.aiCommentsCollapsed {
+		t.Fatal("regenerating kept the comment points folded")
 	}
 
 	mu.Lock()
@@ -435,5 +504,195 @@ func TestTopicHeaderAIButtonOpensSummaryDialog(t *testing.T) {
 	}
 	if !strings.Contains(tw.aiErr, "系统设置") {
 		t.Fatalf("unconfigured dialog error = %q", tw.aiErr)
+	}
+}
+
+func TestParseAISummaryStructuredJSONFiltersCommentersAndHighlights(t *testing.T) {
+	directory := aiSummaryCommenterDirectory([]api.ReplyInfo{
+		{ID: 1, Content: "a", Member: &api.MemberInfo{Username: "Bob"}},
+		{ID: 2, Content: "b", Member: &api.MemberInfo{Username: "alice"}},
+		{ID: 3, Content: "c", Member: nil},
+	})
+	raw := "```json\n" + `{
+		"verdict": {
+			"conclusion": "先面试，别裸辞",
+			"highlights": [
+				{"text": "别裸辞", "tone": "Amber", "emphasis": 9},
+				{"text": "不在句中", "tone": "blue", "emphasis": 2},
+				{"text": "先面试", "tone": "pink", "emphasis": 0}
+			],
+			"detail": "用真实 offer 判断去留",
+			"detail_highlights": [{"text": "真实 offer", "tone": "blue", "emphasis": 2}]
+		},
+		"topic_points": [
+			{"lead": " 现状 ", "text": "第一行\n第二行", "highlights": [{"text": "第二行", "tone": "green", "emphasis": 2}]},
+			{"text": "   "}
+		],
+		"comment_points": [
+			{"text": "先面试，别裸辞", "highlights": [{"text": "先面试，别裸辞", "tone": "pink", "emphasis": 0}], "commenters": ["@bob", "BOB", "ghost", "ALICE", ""]},
+			{"lead": "提醒", "text": "问清融资与期权", "highlights": [{"text": "融资", "tone": "violet", "emphasis": 3}], "commenters": ["ghost"]}
+		]
+	}` + "\n```"
+
+	result, fallback, err := parseAISummary(raw, directory)
+	if err != nil {
+		t.Fatalf("parseAISummary: %v", err)
+	}
+	if fallback != "" {
+		t.Fatalf("fallback = %q, want empty", fallback)
+	}
+	if result == nil {
+		t.Fatal("parseAISummary returned nil result")
+	}
+	if got := result.Verdict.Conclusion; got != "先面试，别裸辞" {
+		t.Fatalf("conclusion = %q", got)
+	}
+	if len(result.Verdict.Highlights) != 2 {
+		t.Fatalf("verdict highlights = %+v, want 2 valid keywords", result.Verdict.Highlights)
+	}
+	if h := result.Verdict.Highlights[0]; h.Text != "别裸辞" || h.Tone != "amber" || h.Emphasis != 3 {
+		t.Fatalf("normalized highlight = %+v", h)
+	}
+	if h := result.Verdict.Highlights[1]; h.Text != "先面试" || h.Tone != "" || h.Emphasis != 1 {
+		t.Fatalf("normalized highlight = %+v", h)
+	}
+	if len(result.TopicPoints) != 1 {
+		t.Fatalf("topic points = %+v, want 1 after dropping empty", result.TopicPoints)
+	}
+	if got := result.TopicPoints[0]; got.Lead != "现状" || got.Text != "第一行 第二行" {
+		t.Fatalf("normalized topic point = %+v", got)
+	}
+	if len(result.CommentPoints) != 2 {
+		t.Fatalf("comment points = %+v, want 2", result.CommentPoints)
+	}
+	if got := result.CommentPoints[0].Commenters; len(got) != 2 || got[0] != "Bob" || got[1] != "alice" {
+		t.Fatalf("commenters = %q, want canonical Bob and alice only", got)
+	}
+	if got := result.CommentPoints[0].Highlights; len(got) != 1 ||
+		got[0].Text != "先面试，别裸辞" || got[0].Tone != "" || got[0].Emphasis != 1 {
+		t.Fatalf("comment point highlights = %+v", got)
+	}
+	if got := result.CommentPoints[1].Commenters; len(got) != 0 {
+		t.Fatalf("unknown-only commenters = %q, want none", got)
+	}
+}
+
+func TestParseAISummaryFillsMissingVerdictFromPoints(t *testing.T) {
+	raw := `{
+		"topic_points": [{"text": "主题要点一。主题要点二。"}],
+		"comment_points": [{"text": "评论观点。补充说明。", "commenters": []}]
+	}`
+	result, _, err := parseAISummary(raw, nil)
+	if err != nil {
+		t.Fatalf("parseAISummary: %v", err)
+	}
+	if result == nil {
+		t.Fatal("parseAISummary returned nil result")
+	}
+	if got := result.Verdict.Conclusion; got != "评论观点。" {
+		t.Fatalf("derived conclusion = %q, want first comment sentence", got)
+	}
+}
+
+func TestParseAISummaryFallsBackToLegacyMarkdownAndMentions(t *testing.T) {
+	directory := aiSummaryCommenterDirectory([]api.ReplyInfo{
+		{ID: 1, Content: "a", Member: &api.MemberInfo{Username: "bob"}},
+		{ID: 2, Content: "b", Member: &api.MemberInfo{Username: "alice"}},
+	})
+	raw := "## 主题摘要\n- 主题要点一\n* 主题要点二\n\n## 评论要点\n- 建议保守 @bob\n- 另一观点 @ghost @alice"
+	result, fallback, err := parseAISummary(raw, directory)
+	if err != nil {
+		t.Fatalf("parseAISummary: %v", err)
+	}
+	if fallback != "" {
+		t.Fatalf("fallback = %q, want legacy parse", fallback)
+	}
+	if result == nil {
+		t.Fatal("legacy markdown was not parsed")
+	}
+	if got := result.Verdict.Conclusion; got != "主题要点一" {
+		t.Fatalf("legacy conclusion = %q", got)
+	}
+	if len(result.TopicPoints) != 2 || result.TopicPoints[1].Text != "主题要点二" {
+		t.Fatalf("legacy topic points = %+v", result.TopicPoints)
+	}
+	if len(result.CommentPoints) != 2 {
+		t.Fatalf("legacy comment points = %+v", result.CommentPoints)
+	}
+	if got := result.CommentPoints[0].Commenters; len(got) != 1 || got[0] != "bob" {
+		t.Fatalf("legacy commenters = %q, want bob", got)
+	}
+	if got := result.CommentPoints[1].Commenters; len(got) != 1 || got[0] != "alice" {
+		t.Fatalf("legacy commenters = %q, want alice only", got)
+	}
+}
+
+func TestParseAISummaryMalformedJSONReturnsError(t *testing.T) {
+	result, fallback, err := parseAISummary(`{"verdict": {"conclusion": `, nil)
+	if err == nil {
+		t.Fatalf("malformed JSON parsed as result=%+v fallback=%q", result, fallback)
+	}
+	if !strings.Contains(err.Error(), "格式") {
+		t.Fatalf("error = %v, want a format error", err)
+	}
+
+	tw := &TopicWindow{
+		aiOpen:    true,
+		aiLoading: true,
+		aiEpoch:   3,
+		aiPending: &aiSummaryOutcome{epoch: 3, text: `{"verdict":`},
+	}
+	tw.applyAISummaryOutcome()
+	if tw.aiSummary != nil || tw.aiFallback != "" {
+		t.Fatalf("malformed outcome kept content: summary=%+v fallback=%q", tw.aiSummary, tw.aiFallback)
+	}
+	if !strings.Contains(tw.aiErr, "格式") || !strings.Contains(tw.aiErr, "重新生成") {
+		t.Fatalf("malformed outcome error = %q", tw.aiErr)
+	}
+}
+
+func TestParseAISummaryKeepsPlainTextFallback(t *testing.T) {
+	result, fallback, err := parseAISummary("普通文本总结", nil)
+	if err != nil {
+		t.Fatalf("parseAISummary: %v", err)
+	}
+	if result != nil || fallback != "普通文本总结" {
+		t.Fatalf("result=%+v fallback=%q, want raw markdown fallback", result, fallback)
+	}
+}
+
+func TestAISummaryEmptyOutcomeOffersRegenerate(t *testing.T) {
+	tw := &TopicWindow{
+		aiOpen:    true,
+		aiLoading: true,
+		aiEpoch:   2,
+		aiPending: &aiSummaryOutcome{epoch: 2, text: "   "},
+	}
+	tw.applyAISummaryOutcome()
+	tt := ui.NewTester(tw.aiSummaryModal, 800, 600)
+	if tw.aiErr != "" {
+		t.Fatalf("empty outcome error = %q", tw.aiErr)
+	}
+	if !tt.HasText("重新生成") {
+		t.Fatalf("empty outcome dialog texts = %q, want regenerate action", tt.Texts())
+	}
+}
+
+func TestAISummaryLegacyMarkdownStillRendersInDialog(t *testing.T) {
+	tw := &TopicWindow{
+		aiOpen:       true,
+		aiText:       "## 主题摘要\n第一版总结\n\n## 评论要点\n- 第一条评论 @bob",
+		aiReplyCount: 1,
+		aiEpoch:      1,
+		aiPending:    &aiSummaryOutcome{epoch: 1, text: "## 主题摘要\n第一版总结\n\n## 评论要点\n- 第一条评论 @bob"},
+		aiCommenters: map[string]string{"bob": "bob"},
+	}
+	tw.applyAISummaryOutcome()
+	tt := ui.NewTester(tw.aiSummaryModal, 900, 760)
+	if !tt.HasText("第一版总结") || !tt.HasText("第一条评论 @bob") {
+		t.Fatalf("legacy markdown dialog texts = %q", tt.Texts())
+	}
+	if !tt.HasText("收起评论要点") {
+		t.Fatalf("legacy markdown dialog texts = %q, want fold toggle", tt.Texts())
 	}
 }
