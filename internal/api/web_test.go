@@ -1,6 +1,14 @@
 package api
 
-import "testing"
+import (
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-resty/resty/v2"
+)
 
 // TestParseBalanceHTMLModern checks the coin block the balance page shows,
 // whose unit lives in an icon's alt text.
@@ -107,5 +115,144 @@ func TestParseDailyStatus(t *testing.T) {
 
 	if _, _, err := parseDailyStatus(`<html><body>maintenance</body></html>`); err == nil {
 		t.Error("unrecognized page returned no error")
+	}
+}
+
+// TestParseDailyPageReadsOnceCode checks that the unstructured mission page
+// yields the claimed state or the redeem code in one parse.
+func TestParseDailyPageReadsOnceCode(t *testing.T) {
+	page, err := parseDailyPage(
+		`<a href="/mission/daily/redeem?once=987">领取每日登录奖励</a>` +
+			`<div>连续签到：5 天</div>`)
+	if err != nil || page.claimed || page.once != "987" || page.days != 5 {
+		t.Fatalf("unclaimed page = %+v, %v", page, err)
+	}
+
+	page, err = parseDailyPage(`<div>每日登录奖励已领取</div><div>已连续登录 8 天</div>`)
+	if err != nil || !page.claimed || page.once != "" || page.days != 8 {
+		t.Fatalf("claimed page = %+v, %v", page, err)
+	}
+}
+
+// newTestWebSession builds a session against a local server, so the sign-in
+// request flow can be checked without the real site.
+func newTestWebSession(t *testing.T, baseURL string) *WebSession {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookiejar.New: %v", err)
+	}
+	client := resty.New().SetBaseURL(baseURL).SetCookieJar(jar)
+	return &WebSession{client: client, jar: jar, baseURL: baseURL}
+}
+
+// TestSignInStopsAtClaimedPage ensures detection happens first: an already
+// claimed mission page finishes without calling the redeem endpoint.
+func TestSignInStopsAtClaimedPage(t *testing.T) {
+	dailyCalls, redeemCalls := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mission/daily":
+			dailyCalls++
+			fmt.Fprint(w, `<div>每日登录奖励已领取</div><div>已连续登录 12 天</div>`)
+		case "/mission/daily/redeem":
+			redeemCalls++
+			http.Error(w, "unexpected redeem", http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	already, days, err := newTestWebSession(t, server.URL).SignIn()
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	if !already || days != 12 {
+		t.Fatalf("SignIn = already %v days %d, want true, 12", already, days)
+	}
+	if dailyCalls != 1 || redeemCalls != 0 {
+		t.Fatalf("requests = daily %d redeem %d, want 1, 0", dailyCalls, redeemCalls)
+	}
+}
+
+// TestSignInReusesRedeemResponse ensures an unclaimed day redeems the code
+// from the page and accepts the redirected mission page as confirmation,
+// without asking for the mission page a second time.
+func TestSignInReusesRedeemResponse(t *testing.T) {
+	dailyCalls, redeemCalls := 0, 0
+	redeemed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mission/daily":
+			dailyCalls++
+			if redeemed {
+				fmt.Fprint(w, `<div>每日登录奖励已领取</div><div>已连续登录 13 天</div>`)
+				return
+			}
+			fmt.Fprint(w, `<a href="/mission/daily/redeem?once=321">领取每日登录奖励</a>`+
+				`<div>已连续登录 12 天</div>`)
+		case "/mission/daily/redeem":
+			redeemCalls++
+			if r.URL.Query().Get("once") != "321" {
+				http.Error(w, "wrong once", http.StatusBadRequest)
+				return
+			}
+			if r.Header.Get("Referer") == "" {
+				http.Error(w, "missing referer", http.StatusBadRequest)
+				return
+			}
+			redeemed = true
+			fmt.Fprint(w, `<div>每日登录奖励已领取</div><div>已连续登录 13 天</div>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	already, days, err := newTestWebSession(t, server.URL).SignIn()
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	if already || days != 13 {
+		t.Fatalf("SignIn = already %v days %d, want false, 13", already, days)
+	}
+	if dailyCalls != 1 || redeemCalls != 1 {
+		t.Fatalf("requests = daily %d redeem %d, want 1, 1", dailyCalls, redeemCalls)
+	}
+}
+
+// TestSignInFallsBackToConfirmPage keeps the separate confirmation read for
+// a redeem response that does not itself show the claimed message.
+func TestSignInFallsBackToConfirmPage(t *testing.T) {
+	dailyCalls := 0
+	redeemed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mission/daily":
+			dailyCalls++
+			if redeemed {
+				fmt.Fprint(w, `<div>每日登录奖励已领取</div><div>已连续登录 4 天</div>`)
+				return
+			}
+			fmt.Fprint(w, `<a href="/mission/daily/redeem?once=55">领取每日登录奖励</a>`)
+		case "/mission/daily/redeem":
+			redeemed = true
+			fmt.Fprint(w, `<html><body>ok</body></html>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	already, days, err := newTestWebSession(t, server.URL).SignIn()
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	if already || days != 4 {
+		t.Fatalf("SignIn = already %v days %d, want false, 4", already, days)
+	}
+	if dailyCalls != 2 {
+		t.Fatalf("mission page calls = %d, want 2", dailyCalls)
 	}
 }

@@ -45,7 +45,8 @@ type webStatus struct {
 // loadWebStatus reads the saved web status reading. When the reading is
 // from an earlier day but the daily check-in recorded today's claim, that
 // claim is today's state, so the card does not ask the site again for a
-// check-in this app already made.
+// check-in this app already made. A reading that is already dated today is
+// the site's fresher answer and is never overridden by the saved day.
 func loadWebStatus(settings *repo.Settings) webStatus {
 	var status webStatus
 	if value, ok, err := settings.Get(repo.WebStatusKey); err == nil && ok && value != "" {
@@ -193,18 +194,77 @@ func (v *View) webRequestFailed(err error, action string) {
 }
 
 // autoSignInCheckInterval is how often the background loop checks whether
-// today's bonus is due. The check reads the local record only, so it makes
-// no request once today is done; a failed attempt waits for its backoff.
+// today's bonus is due. The check reads the local record first, so it makes
+// no request once today is known; a failed attempt waits for its backoff.
 const autoSignInCheckInterval = 30 * time.Minute
 
-// autoSignInMaxBackoff caps the wait between failed automatic check-ins, so
-// a persistent failure retries a few times a day instead of every check.
+// autoSignInMaxBackoff caps the wait between failed automatic checks, so a
+// persistent failure retries a few times a day instead of every check.
 const autoSignInMaxBackoff = 4 * time.Hour
 
-// autoSignInLoop claims the daily bonus when the switch is on, the session
-// exists, and today has not been claimed. It runs at start and then every
-// half hour, so an app left open across midnight claims the new day; when
-// today is already done the check touches only the local record.
+// dailyCheckAction is what one automatic daily check should do.
+type dailyCheckAction int
+
+const (
+	dailyCheckNone dailyCheckAction = iota
+	dailyCheckStatus
+	dailyCheckSignIn
+)
+
+// decideDailyCheck picks the work for one automatic daily check. With auto
+// check-in on it reconciles today's bonus with the site and claims it when
+// due; with it off the task only reads the status once when the local
+// reading belongs to an earlier day, so the card shows the real state
+// without ever claiming a bonus the member did not ask to claim.
+func decideDailyCheck(enabled, knownToday, backedOff bool) dailyCheckAction {
+	if backedOff {
+		return dailyCheckNone
+	}
+	if enabled {
+		return dailyCheckSignIn
+	}
+	if knownToday {
+		return dailyCheckNone
+	}
+	return dailyCheckStatus
+}
+
+// dailyClaimedLocally reports whether the local records already confirm
+// today's bonus as claimed. Today's reading wins when it exists; the saved
+// sign-in day covers a restart where only the claim date survived.
+func (v *View) dailyClaimedLocally() bool {
+	if claimed, _, known := v.webDailySnapshot(); known {
+		return claimed
+	}
+	if v.SettingsRepo == nil {
+		return false
+	}
+	today := time.Now().Format("2006-01-02")
+	value, ok, err := v.SettingsRepo.Get(repo.LastSignInKey)
+	return err == nil && ok && value == today
+}
+
+// syncLastSignIn keeps the saved sign-in day in step with a site reading:
+// claimed records today, while an unclaimed reading clears a stale claim
+// dated today so it cannot block the next check or sign-in.
+func (v *View) syncLastSignIn(claimed bool, today string) {
+	if v.SettingsRepo == nil {
+		return
+	}
+	if claimed {
+		_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
+		return
+	}
+	if value, ok, err := v.SettingsRepo.Get(repo.LastSignInKey); err == nil &&
+		ok && value == today {
+		_ = v.SettingsRepo.Set(repo.LastSignInKey, "")
+	}
+}
+
+// autoSignInLoop runs the daily check at start and then every half hour, so
+// an app left open across midnight picks up the new day. The check touches
+// only the local record once today is known; when it is stale or a claim is
+// still due, the work runs in the background.
 func (v *View) autoSignInLoop() {
 	ticker := time.NewTicker(autoSignInCheckInterval)
 	defer ticker.Stop()
@@ -215,19 +275,21 @@ func (v *View) autoSignInLoop() {
 	}
 }
 
-// maybeAutoSignIn starts today's check-in when it is due: the switch is on,
-// the session exists, the local record does not say today is claimed, and a
-// failed attempt is not waiting for its backoff.
+// maybeAutoSignIn starts the background daily work when it is due. A
+// confirmed claim for today only resets the failure state and makes sure the
+// saved sign-in day matches; otherwise, when signed in and not waiting for
+// a backoff, auto check-in claims today's bonus and a stale reading with the
+// switch off is refreshed from the site.
 func (v *View) maybeAutoSignIn() {
 	today := time.Now().Format("2006-01-02")
 
 	if v.SettingsRepo == nil {
 		return
 	}
-	if value, ok, err := v.SettingsRepo.Get(repo.LastSignInKey); err == nil &&
-		ok && value == today {
-		// Today's claim is recorded; any failure state belongs to an
-		// earlier day and can be dropped.
+	if v.dailyClaimedLocally() {
+		// Today's claim is confirmed; a missing or stale saved day is
+		// repaired here, and any failure state belongs to an earlier check.
+		v.syncLastSignIn(true, today)
 		v.resetAutoSignInBackoff()
 		return
 	}
@@ -239,18 +301,83 @@ func (v *View) maybeAutoSignIn() {
 	busy := v.webBusy
 	failDay := v.autoSignInFailDay
 	retryAt := v.autoSignInRetryAt
+	knownToday := v.webDailyKnown && v.webDailyDate == today
 	v.webMu.Unlock()
 
-	if !enabled || cookie == "" || busy {
+	if cookie == "" || busy {
 		return
 	}
-	if failDay == today && time.Now().Before(retryAt) {
-		return
+	backedOff := failDay == today && time.Now().Before(retryAt)
+	switch decideDailyCheck(enabled, knownToday, backedOff) {
+	case dailyCheckStatus:
+		go v.checkDailyStatus(proxy)
+	case dailyCheckSignIn:
+		go v.runSignIn(proxy, true)
 	}
-	go v.signInNow(proxy)
 }
 
-// resetAutoSignInBackoff clears the failure state once a check-in is done.
+// checkDailyStatus reads today's check-in state without claiming it. It
+// runs when automatic check-in is off and the saved reading is stale, so
+// the sidebar and settings card show the site's real state for the new day.
+func (v *View) checkDailyStatus(proxy string) {
+	v.webMu.Lock()
+	if v.webBusy {
+		v.webMu.Unlock()
+		return
+	}
+	cookie := v.webCookie
+	v.webBusy = true
+	epoch := v.webEpoch
+	v.webMu.Unlock()
+
+	if cookie == "" {
+		v.finishWeb("", "请先完成网页登录", false)
+		v.invalidate()
+		return
+	}
+
+	session, err := api.NewWebSession(proxy, cookie)
+	if err != nil {
+		v.recordAutoSignInFailure()
+		v.finishWeb("", "创建网页会话失败", false)
+		v.invalidate()
+		return
+	}
+
+	claimed, days, err := session.DailyStatus()
+	if err != nil {
+		if v.webEpochCurrent(epoch) {
+			if !errors.Is(err, api.ErrWebSignedOut) {
+				v.recordAutoSignInFailure()
+			}
+			v.webRequestFailed(err, "读取签到状态失败")
+		}
+		return
+	}
+	if !v.webEpochCurrent(epoch) {
+		return
+	}
+	v.saveWebCookie(session.CookieHeader())
+
+	today := time.Now().Format("2006-01-02")
+	v.webMu.Lock()
+	v.webBusy = false
+	v.webDailyClaimed = claimed
+	v.webDailyDays = days
+	v.webDailyDate = today
+	v.webDailyKnown = true
+	v.webNotice = "签到状态已更新"
+	v.webNoticeOK = true
+	v.autoSignInFailDay = ""
+	v.autoSignInFails = 0
+	v.autoSignInRetryAt = time.Time{}
+	v.webMu.Unlock()
+	v.syncLastSignIn(claimed, today)
+	v.saveWebStatus()
+	v.invalidate()
+}
+
+// resetAutoSignInBackoff clears the failure state once a check succeeds.
 func (v *View) resetAutoSignInBackoff() {
 	v.webMu.Lock()
 	v.autoSignInFailDay = ""
@@ -297,20 +424,26 @@ func (v *View) maybeRefreshWebStatus() {
 	}
 }
 
-// signInNow claims the daily bonus with the saved cookie and reads the
-// balance after it, in the background. The site confirms the claim before
-// the card reports it, so the status never shows a check-in that did not
-// happen.
+// signInNow claims the daily bonus for the manual check-in button.
 func (v *View) signInNow(proxy string) {
+	v.runSignIn(proxy, false)
+}
+
+// runSignIn detects today's state from the mission page and claims the
+// bonus when it is still unclaimed, then reads the balance, in the
+// background. The page read is the detection step: a claimed day stops
+// there, otherwise the one-time code on that same page redeems the bonus,
+// so the manual button and the automatic check-in share one path. auto
+// marks background attempts, whose failures wait for the backoff.
+func (v *View) runSignIn(proxy string, auto bool) {
 	today := time.Now().Format("2006-01-02")
 
 	// Today's claim is already confirmed locally, so claiming again would
 	// only spend requests on a bonus the site has given out.
-	if claimed, _, known := v.webDailySnapshot(); known && claimed {
-		v.webMu.Lock()
-		v.webNotice = "今天已经签到过了"
-		v.webNoticeOK = true
-		v.webMu.Unlock()
+	if v.dailyClaimedLocally() {
+		v.syncLastSignIn(true, today)
+		v.resetAutoSignInBackoff()
+		v.setWebNotice("今天已经签到过了", true)
 		v.invalidate()
 		return
 	}
@@ -334,7 +467,9 @@ func (v *View) signInNow(proxy string) {
 
 	session, err := api.NewWebSession(proxy, cookie)
 	if err != nil {
-		v.recordAutoSignInFailure()
+		if auto {
+			v.recordAutoSignInFailure()
+		}
 		v.finishWeb("", "创建网页会话失败", false)
 		v.invalidate()
 		return
@@ -343,7 +478,9 @@ func (v *View) signInNow(proxy string) {
 	already, days, err := session.SignIn()
 	if err != nil {
 		if v.webEpochCurrent(epoch) {
-			v.recordAutoSignInFailure()
+			if auto && !errors.Is(err, api.ErrWebSignedOut) {
+				v.recordAutoSignInFailure()
+			}
 			v.webRequestFailed(err, "签到失败")
 		}
 		return
@@ -354,9 +491,7 @@ func (v *View) signInNow(proxy string) {
 		return // the session was replaced or dropped while signing in
 	}
 	v.saveWebCookie(session.CookieHeader())
-	if v.SettingsRepo != nil {
-		_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
-	}
+	v.syncLastSignIn(true, today)
 
 	notice := "签到成功"
 	if already {
@@ -392,6 +527,9 @@ func (v *View) signInNow(proxy string) {
 func (v *View) refreshWebStatus(proxy string) {
 	v.webMu.Lock()
 	if v.webBusy {
+		// Another request was already running when this one was queued;
+		// clear the guard so the balance is asked for again once it ends.
+		v.webBalanceRequested = false
 		v.webMu.Unlock()
 		return
 	}
@@ -444,6 +582,11 @@ func (v *View) refreshWebStatus(proxy string) {
 		v.webDailyDays = days
 		v.webDailyDate = today
 		v.webDailyKnown = true
+		if claimed {
+			v.autoSignInFailDay = ""
+			v.autoSignInFails = 0
+			v.autoSignInRetryAt = time.Time{}
+		}
 	}
 	switch {
 	case balanceErr != nil && dailyErr != nil:
@@ -460,10 +603,11 @@ func (v *View) refreshWebStatus(proxy string) {
 		v.webNoticeOK = true
 	}
 	v.webMu.Unlock()
-	if dailyErr == nil && claimed && v.SettingsRepo != nil {
-		// The site confirmed today's claim, so the automatic check-in has
-		// nothing to do today.
-		_ = v.SettingsRepo.Set(repo.LastSignInKey, today)
+	if dailyErr == nil {
+		// The site is the source of truth for today's claim: a claimed page
+		// records today, and an unclaimed one clears a stale saved claim so
+		// the automatic check-in is not blocked by it.
+		v.syncLastSignIn(claimed, today)
 	}
 	v.saveWebStatus()
 	if dailyErr == nil && !claimed {
@@ -550,12 +694,12 @@ func (v *View) applyAutoSignIn() {
 	v.webMu.Unlock()
 
 	if enabled && cookie != "" {
-		// Turning the switch on asks for today's check-in at once; clearing
-		// the backoff makes that attempt happen now rather than after a
-		// wait meant for a failing page. signInNow itself skips the request
-		// when today is already claimed.
+		// Turning the switch on checks today's state at once; clearing the
+		// backoff makes that check happen now rather than after a wait meant
+		// for a failing page. maybeAutoSignIn skips a confirmed claim and
+		// launches the claim in the background otherwise.
 		v.resetAutoSignInBackoff()
-		go v.signInNow(v.ProxyURL)
+		v.maybeAutoSignIn()
 	}
 
 	v.ShowToast("每日自动签到设置已更新")

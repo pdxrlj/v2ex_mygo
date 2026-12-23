@@ -44,6 +44,71 @@ func waitForFrame(t *testing.T, tt *ui.Tester, check func() bool) {
 	t.Fatal("timed out waiting for the view state")
 }
 
+// aiSettingsTester renders the AI card and the model picker dialog over it,
+// the way the main window draws both.
+func aiSettingsTester(v *View, w, h int) *ui.Tester {
+	return ui.NewTester(func(c *ui.Context) {
+		v.aiSettingCard(c)
+		v.aiModelPickerModal(c)
+	}, w, h)
+}
+
+// TestFilterAIModels checks the picker's search: case-insensitive substring
+// match, trimmed query, list order kept and empty query returning all.
+func TestFilterAIModels(t *testing.T) {
+	models := []string{"alpha-model", "Beta-Model", "gamma"}
+	cases := []struct {
+		query string
+		want  []string
+	}{
+		{query: "", want: models},
+		{query: "  ", want: models},
+		{query: "beta", want: []string{"Beta-Model"}},
+		{query: "MODEL", want: []string{"alpha-model", "Beta-Model"}},
+		{query: "missing", want: []string{}},
+	}
+	for _, tc := range cases {
+		got := filterAIModels(models, tc.query)
+		if len(got) != len(tc.want) {
+			t.Fatalf("filterAIModels(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("filterAIModels(%q) = %v, want %v", tc.query, got, tc.want)
+			}
+		}
+	}
+}
+
+// TestAIModelPickerModalFiltersAndSelects checks that the picker dialog
+// narrows the list by the search draft, selects a row into the card draft
+// and closes.
+func TestAIModelPickerModalFiltersAndSelects(t *testing.T) {
+	v := &View{
+		aiModelPickerOpen: true,
+		aiModelFilter:     "beta",
+		AIModelInput:      "alpha-model",
+		AIModels:          []string{"alpha-model", "beta-model", "gamma-model"},
+	}
+	tt := ui.NewTester(v.aiModelPickerModal, 760, 900)
+	for _, want := range []string{"选择 AI 模型", "beta-model", "匹配 1 / 3 个模型"} {
+		if !tt.HasText(want) {
+			t.Fatalf("picker texts = %q, want %q", tt.Texts(), want)
+		}
+	}
+	for _, hidden := range []string{"alpha-model", "gamma-model"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("picker texts = %q, filtered model %q still shown", tt.Texts(), hidden)
+		}
+	}
+	if err := tt.Click("选择模型 beta-model"); err != nil {
+		t.Fatalf("click model row: %v", err)
+	}
+	if v.aiModelPickerOpen || v.AIModelInput != "beta-model" {
+		t.Fatalf("after pick: open=%v draft=%q", v.aiModelPickerOpen, v.AIModelInput)
+	}
+}
+
 func TestAISettingsRoundTripEncryptsKey(t *testing.T) {
 	settings := openAITestSettings(t)
 	const secret = "sk-test-secret-value"
@@ -164,9 +229,13 @@ func TestAISettingCardFetchesModelsAndSaves(t *testing.T) {
 		AIBaseURLInput: srv.URL + "/v1/",
 		AIAPIKeyInput:  "sk-fetch",
 	}
-	tt := ui.NewTester(v.aiSettingCard, 760, 900)
-	if err := tt.Click("获取模型"); err != nil {
-		t.Fatalf("click 获取模型: %v", err)
+	tt := aiSettingsTester(v, 760, 900)
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("click 选择模型: %v", err)
+	}
+	tt.Frame()
+	if !v.aiModelPickerOpen || !tt.HasText("选择 AI 模型") {
+		t.Fatalf("model picker did not open: open=%v texts=%q", v.aiModelPickerOpen, tt.Texts())
 	}
 
 	waitForFrame(t, tt, func() bool {
@@ -210,11 +279,15 @@ func TestAISettingCardFetchesModelsAndSaves(t *testing.T) {
 	}
 
 	if err := tt.Click("选择模型 beta-model"); err != nil {
-		t.Fatalf("click model chip: %v", err)
+		t.Fatalf("click model row: %v", err)
 	}
 	if v.AIModelInput != "beta-model" {
-		t.Fatalf("model draft after chip = %q, want beta-model", v.AIModelInput)
+		t.Fatalf("model draft after picker row = %q, want beta-model", v.AIModelInput)
 	}
+	if v.aiModelPickerOpen {
+		t.Fatal("picking a model did not close the picker")
+	}
+	tt.Frame()
 	if err := tt.Click("保存配置"); err != nil {
 		t.Fatalf("click 保存配置: %v", err)
 	}
@@ -248,10 +321,11 @@ func TestAISettingCardFetchBypassesProxyForLoopback(t *testing.T) {
 		ProxyURL:       proxySrv.URL,
 		AIBaseURLInput: srv.URL + "/v1",
 	}
-	tt := ui.NewTester(v.aiSettingCard, 760, 900)
-	if err := tt.Click("获取模型"); err != nil {
-		t.Fatalf("click 获取模型: %v", err)
+	tt := aiSettingsTester(v, 760, 900)
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("click 选择模型: %v", err)
 	}
+	tt.Frame()
 	waitForFrame(t, tt, func() bool {
 		busy, _, _ := v.aiStateSnapshot()
 		return !busy && len(v.AIModels) == 1
@@ -284,10 +358,11 @@ func TestAISettingCardFetchErrorShowsNotice(t *testing.T) {
 		AIBaseURLInput: srv.URL + "/v1",
 		AIAPIKeyInput:  "sk-bad",
 	}
-	tt := ui.NewTester(v.aiSettingCard, 760, 900)
-	if err := tt.Click("获取模型"); err != nil {
-		t.Fatalf("click 获取模型: %v", err)
+	tt := aiSettingsTester(v, 760, 900)
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("click 选择模型: %v", err)
 	}
+	tt.Frame()
 	waitForFrame(t, tt, func() bool {
 		busy, notice, _ := v.aiStateSnapshot()
 		return !busy && notice != ""
@@ -307,6 +382,62 @@ func TestAISettingCardFetchErrorShowsNotice(t *testing.T) {
 	}
 	if !tt.HasText("获取模型失败") {
 		t.Fatalf("card texts = %q, want the fetch error", tt.Texts())
+	}
+}
+
+// TestAIModelPickerModalRetriesFetch checks that a failed fetch shows the
+// error inside the picker and the modal's 获取模型 button fetches again.
+func TestAIModelPickerModalRetriesFetch(t *testing.T) {
+	settings := openAITestSettings(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad key"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"picked-model"}]}`)
+	}))
+	defer srv.Close()
+
+	v := &View{
+		SettingsRepo:   settings,
+		AIBaseURLInput: srv.URL + "/v1",
+	}
+	tt := aiSettingsTester(v, 760, 900)
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("click 选择模型: %v", err)
+	}
+	tt.Frame()
+	waitForFrame(t, tt, func() bool {
+		busy, notice, _ := v.aiStateSnapshot()
+		return !busy && strings.Contains(notice, "获取模型失败")
+	})
+	tt.Frame()
+	if !tt.HasText("还没有模型列表") {
+		t.Fatalf("picker texts = %q, want empty-list hint after failure", tt.Texts())
+	}
+	if err := tt.Click("获取模型"); err != nil {
+		t.Fatalf("click modal 获取模型 retry: %v", err)
+	}
+	tt.Frame()
+	waitForFrame(t, tt, func() bool {
+		busy, _, _ := v.aiStateSnapshot()
+		return !busy && len(v.AIModels) == 1
+	})
+	if calls.Load() != 2 {
+		t.Fatalf("model requests = %d, want 2", calls.Load())
+	}
+	if len(v.AIModels) != 1 || v.AIModels[0] != "picked-model" ||
+		v.AIModelInput != "picked-model" {
+		t.Fatalf("after retry: models=%v draft=%q", v.AIModels, v.AIModelInput)
+	}
+	if !tt.HasText("picked-model") {
+		t.Fatalf("picker texts = %q, want fetched model row", tt.Texts())
+	}
+	if !v.aiModelPickerOpen {
+		t.Fatal("retry closed the model picker")
 	}
 }
 

@@ -212,8 +212,9 @@ type View struct {
 	AutoSignIn   bool
 	autoSignInOn bool
 	// autoSignInFailDay, autoSignInFails and autoSignInRetryAt back off a
-	// failing automatic check-in, so a broken page or session does not send
-	// a request on every check; webMu guards them.
+	// failing automatic daily check (detection or check-in), so a broken
+	// page or session does not send a request on every check; webMu guards
+	// them.
 	autoSignInFailDay string
 	autoSignInFails   int
 	autoSignInRetryAt time.Time
@@ -271,13 +272,18 @@ type View struct {
 	AIModel         string
 	AIModelInput    string
 	AIModels        []string
-	aiMu            sync.Mutex
-	aiBusy          bool
-	aiNotice        string
-	aiNoticeOK      bool
-	aiEpoch         int
-	aiCancel        func()
-	aiPending       *aiFetchOutcome
+	// aiModelPickerOpen controls the model picker dialog opened from the AI
+	// card, and aiModelFilter is its search draft; both belong to the UI
+	// thread.
+	aiModelPickerOpen bool
+	aiModelFilter     string
+	aiMu              sync.Mutex
+	aiBusy            bool
+	aiNotice          string
+	aiNoticeOK        bool
+	aiEpoch           int
+	aiCancel          func()
+	aiPending         *aiFetchOutcome
 
 	// upd is the settings page's "software update" state, which updMu
 	// guards: checks and installs finish on background goroutines. updOnce
@@ -439,6 +445,9 @@ func (v *View) Draw(c *ui.Context) {
 		// The loading bar goes over the header, so it paints last.
 		v.navLoadBar(c)
 	})
+
+	// Dialogs paint over the whole window, after its content.
+	v.aiModelPickerModal(c)
 }
 
 // CurrentTheme returns the icon of the appearance the app is not in, as the
