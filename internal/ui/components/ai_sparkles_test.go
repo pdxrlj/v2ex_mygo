@@ -177,6 +177,37 @@ func TestAISparklesReduceMotionPaintsStaticColorfulIcon(t *testing.T) {
 	}
 }
 
+// TestAISparklesPausesWhenWindowInactive checks that an unfocused or hidden
+// window draws the colourful still frame without asking for animation
+// frames, and resumes the animation once the window becomes active again.
+func TestAISparklesPausesWhenWindowInactive(t *testing.T) {
+	tt := renderAISparklesTester(true, false)
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("the inactive window still asks for animation frames")
+	}
+	first := tt.Image()
+	if stats := scanSparklesColors(first); stats.count < 150 || stats.hueBucketsUsed(10) < 4 {
+		t.Fatalf("inactive sparkles lost their colours: %+v", stats)
+	}
+	tt.Advance(900 * time.Millisecond)
+	tt.Frame()
+	if diff := diffSparklesPixels(first, tt.Image()); diff != 0 {
+		t.Errorf("inactive sparkles changed %d pixels over time", diff)
+	}
+
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if !tt.FramePending() {
+		t.Fatal("the active window did not resume the sparkle animation")
+	}
+	tt.Advance(900 * time.Millisecond)
+	if diff := diffSparklesPixels(first, tt.Image()); diff < 100 {
+		t.Errorf("after becoming active only %d pixels changed", diff)
+	}
+}
+
 // TestAIHeaderButtonAnimatesSparklesAndStaysClickable checks the topic
 // header's AI button keeps its label, animates its colorful icon and
 // still receives clicks through it.

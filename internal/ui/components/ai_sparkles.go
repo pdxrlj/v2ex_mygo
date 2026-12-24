@@ -95,11 +95,12 @@ func aiSparklesPlace(p *ui.Painter, ox, oy, base, px, py, q float32, fn func()) 
 // aiSparkles draws the Sparkles cluster at size×size DIPs as a colourful
 // icon: the outline follows a turning conic gradient, the big star holds a
 // faint wash of its hues and breathes, and the two plus-shaped twinkles
-// swell and fade in turn. With ReduceMotion set it keeps a static colourful
-// frame and asks for no animation frames.
+// swell and fade in turn. With ReduceMotion set, or while the window is not
+// active, it keeps a static colourful frame and asks for no animation frames;
+// the window redraws it when it becomes active again.
 func aiSparkles(c *ui.Context, size float32) ui.Element {
 	th := c.Theme()
-	still := c.Preferences().ReduceMotion
+	still := c.Preferences().ReduceMotion || !c.WindowActive()
 	return ui.Box(c).Size(size, size).IgnoreInput(true).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			drawAISparkles(p, r, th, still)

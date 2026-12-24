@@ -84,6 +84,16 @@ type View struct {
 	PinListState    ui.ListState
 	NormalListState ui.ListState
 
+	// nodeRowsMu guards the cached node rows built for the current filter
+	// and search query, so the list does not rebuild its maps and sort order
+	// on every frame. The cache is invalidated when the listing, favorites
+	// or pin/order layout changes.
+	nodeRowsMu          sync.Mutex
+	nodeRowsCache       nodeRows
+	nodeRowsCacheValid  bool
+	nodeRowsCacheFilter int
+	nodeRowsCacheQuery  string
+
 	FavoritesRepo *repo.Favorites
 	SettingsRepo  *repo.Settings
 
@@ -99,6 +109,23 @@ type View struct {
 
 	// HistoryRepo holds the topics the member has visited.
 	HistoryRepo *repo.History
+
+	// historyCacheMu guards the cached history rows and their generation, so
+	// the sidebar and history page do not read the table every frame.
+	historyCacheMu sync.Mutex
+	historyItems   []repo.HistoryTopic
+	historyGen     int
+	historyLoaded  bool
+	// historyMatch caches the filtered history rows; the UI thread owns it.
+	historyMatch historyMatchCache
+
+	// subCacheMu guards the cached subscription list and unread count, so
+	// the sidebar, subscriptions page and topic header do not query SQLite
+	// every frame.
+	subCacheMu     sync.Mutex
+	subCacheItems  []repo.Subscription
+	subCacheUnread int
+	subCacheLoaded bool
 
 	// historyPosters tracks which old visits have had their poster filled
 	// in from the API. Visits recorded before avatars were stored start with
@@ -264,6 +291,7 @@ type View struct {
 	// guards the slice and its flags.
 	nodesMu       sync.Mutex
 	allNodes      []api.AllNodeInfo
+	nodeSearch    map[string]string // lowercase title, name and alias per node
 	nodesFetching bool
 	nodesLoaded   bool
 	nodesErr      string
@@ -326,18 +354,14 @@ type nodeTopicList struct {
 	generation int
 }
 
-// snapshot copies what the detail draws, so the background fetch can
-// replace the slices and map without racing the frame.
+// snapshot returns what the detail draws, so the background fetch can
+// replace the slices and map without racing the frame. Published slices and
+// maps are never mutated afterwards: a fetch builds replacements and swaps
+// them in under mu.
 func (l *nodeTopicList) snapshot() ([]api.TopicInfo, map[int]*api.MemberInfo, bool, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-
-	topics := append([]api.TopicInfo(nil), l.topics...)
-	authors := make(map[int]*api.MemberInfo, len(l.authors))
-	for id, member := range l.authors {
-		authors[id] = member
-	}
-	return topics, authors, l.loading, l.loadErr
+	return l.topics, l.authors, l.loading, l.loadErr
 }
 
 func NewView(client *api.Client, proxyURL string) *View {
@@ -576,6 +600,7 @@ func (v *View) invalidateFavorites() {
 	v.favoritesRead = false
 	v.favoriteNodes = nil
 	v.favoriteMu.Unlock()
+	v.invalidateNodeRows()
 }
 
 // isFavorite reports whether name is a favorite node.
@@ -598,6 +623,33 @@ func (v *View) everyNode() []api.AllNodeInfo {
 	return v.allNodes
 }
 
+// nodeListSnapshot returns the node listing and its precomputed lowercase
+// search text, starting the background fetch on the first call. Both are
+// replaced together under nodesMu, so callers read them without extra locks.
+func (v *View) nodeListSnapshot() ([]api.AllNodeInfo, map[string]string) {
+	v.nodesMu.Lock()
+	defer v.nodesMu.Unlock()
+
+	if !v.nodesLoaded && !v.nodesFetching {
+		v.nodesFetching = true
+		go v.fetchAllNodes()
+	}
+	return v.allNodes, v.nodeSearch
+}
+
+// nodeSearchText builds the lowercase search haystack for one node.
+func nodeSearchText(n api.AllNodeInfo) string {
+	return strings.ToLower(n.Title + " " + n.Name + " " + n.TitleAlternative)
+}
+
+// invalidateNodeRows drops the cached node rows so the next frame rebuilds
+// them for the current listing, favorites and pin/order layout.
+func (v *View) invalidateNodeRows() {
+	v.nodeRowsMu.Lock()
+	v.nodeRowsCacheValid = false
+	v.nodeRowsMu.Unlock()
+}
+
 // fetchAllNodes reads the listing off the UI thread and puts it in hot order.
 func (v *View) fetchAllNodes() {
 	nodes, err := api.NewAllNode(v._client).Get()
@@ -614,13 +666,19 @@ func (v *View) fetchAllNodes() {
 	v.nodesFetching = false
 	v.nodesLoaded = true
 	v.nodeNames = nil
+	v.nodeSearch = nil
 	if err != nil {
 		v.nodesErr = "加载节点列表失败"
 	} else {
 		v.allNodes = nodes
+		v.nodeSearch = make(map[string]string, len(nodes))
+		for _, n := range nodes {
+			v.nodeSearch[n.Name] = nodeSearchText(n)
+		}
 		v.nodesErr = ""
 	}
 	v.nodesMu.Unlock()
+	v.invalidateNodeRows()
 	v.invalidate()
 }
 
@@ -645,8 +703,10 @@ func (v *View) retryNodes() {
 	v.nodesFetching = false
 	v.allNodes = nil
 	v.nodeNames = nil
+	v.nodeSearch = nil
 	v.nodesErr = ""
 	v.nodesMu.Unlock()
+	v.invalidateNodeRows()
 	v.everyNode()
 	v.invalidate()
 }
@@ -754,7 +814,7 @@ func (v *View) hotStatus() ([]api.TopicInfo, bool, string) {
 	v.startHotFetch()
 	v.hotMu.Lock()
 	defer v.hotMu.Unlock()
-	return append([]api.TopicInfo(nil), v.hotTopics...), v.hotLoading, v.hotErr
+	return v.hotTopics, v.hotLoading, v.hotErr
 }
 
 // hotBusy starts the hot topics loading, as opening the page does, and
@@ -863,6 +923,7 @@ func (v *View) fillHistoryPosters(items []repo.HistoryTopic) {
 			if err := v.HistoryRepo.UpdatePoster(id, avatar, snap.Member.Username); err != nil {
 				continue
 			}
+			v.invalidateHistoryCache()
 			v.historyPosterMu.Lock()
 			delete(v.historyPosterSeen, id)
 			v.historyPosterMu.Unlock()
@@ -879,8 +940,7 @@ func (v *View) memberTopicsStatus() ([]api.TopicInfo, bool, string) {
 	v.startMemberTopicsFetch()
 	v.memberTopicsMu.Lock()
 	defer v.memberTopicsMu.Unlock()
-	return append([]api.TopicInfo(nil), v.memberTopics...),
-		v.memberTopicsLoading, v.memberTopicsErr
+	return v.memberTopics, v.memberTopicsLoading, v.memberTopicsErr
 }
 
 // memberTopicsBusy starts the account's topics loading, as opening the page
@@ -1072,12 +1132,14 @@ func (v *View) fetchNodeTopics(nodeName string, list *nodeTopicList, page, gen i
 	list.page = page
 	list.pages = pagination.Pages
 	if len(posters) > 0 {
-		if list.authors == nil {
-			list.authors = make(map[int]*api.MemberInfo, len(posters))
+		next := make(map[int]*api.MemberInfo, len(list.authors)+len(posters))
+		for id, member := range list.authors {
+			next[id] = member
 		}
 		for id, member := range posters {
-			list.authors[id] = member
+			next[id] = member
 		}
+		list.authors = next
 	}
 	list.loading = false
 	list.mu.Unlock()

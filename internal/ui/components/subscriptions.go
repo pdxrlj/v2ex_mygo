@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"mygo_demo/internal/api"
@@ -86,26 +87,46 @@ func (v *View) pollSubscriptions() {
 	}
 }
 
-// checkSubscriptions reads every subscribed topic once, in order, one
-// request each. The topic's reply count alone tells whether replies
-// arrived; the store adds one notification batch per change and ignores the
-// same count again, so a repeated poll cannot duplicate a notification.
+// checkSubscriptions reads every subscribed topic once. The topic's reply
+// count alone tells whether replies arrived; the store adds one notification
+// batch per change and ignores the same count again, so a repeated poll
+// cannot duplicate a notification. The topic reads run together, up to the
+// number of allowed subscriptions, so five topics take about one request's
+// wait; the store writes still run in order afterwards on one transaction at
+// a time.
 func (v *View) checkSubscriptions() {
 	subs, err := v.SubscriptionsRepo.List()
 	if err != nil || len(subs) == 0 {
 		return
 	}
 
+	type checkRead struct {
+		topic *api.TopicInfo
+		err   error
+	}
+	reads := make([]checkRead, len(subs))
 	topics := api.NewTopic(v._client)
+	var wg sync.WaitGroup
+	for i, sub := range subs {
+		wg.Add(1)
+		go func(i int, topicID int) {
+			defer wg.Done()
+			topic, err := topics.Get(topicID)
+			reads[i] = checkRead{topic: topic, err: err}
+		}(i, sub.TopicID)
+	}
+	wg.Wait()
+
 	var changes []subscriptionChange
 	checked := false
-	for _, sub := range subs {
-		topic, err := topics.Get(sub.TopicID)
-		if err != nil {
+	for i, sub := range subs {
+		read := reads[i]
+		if read.err != nil || read.topic == nil {
 			// Leave the last successful check time in place so the page does
 			// not claim a failed read was checked just now.
 			continue
 		}
+		topic := read.topic
 		newReplies, err := v.SubscriptionsRepo.ApplyCheck(
 			sub.TopicID, topic.Title, topic.Replies, topic.LastReplyBy)
 		if err != nil {
@@ -124,6 +145,7 @@ func (v *View) checkSubscriptions() {
 	// The subscribe page shows each topic's last check and reply count, so
 	// refresh it even when the check added no notification.
 	if checked {
+		v.invalidateSubscriptionCache()
 		v.invalidate()
 	}
 	if len(changes) > 0 {
@@ -134,6 +156,7 @@ func (v *View) checkSubscriptions() {
 			// new batches are already on screen: mark them read instead of
 			// leaving an unread badge for rows the member can see.
 			_ = v.SubscriptionsRepo.MarkNotificationsRead()
+			v.invalidateSubscriptionCache()
 			v.invalidate()
 		} else {
 			showSubscriptionPopup(v, changes)
@@ -147,6 +170,7 @@ func (v *View) subscribeTopic(topicID int, title string, replies int) error {
 	if err := v.SubscriptionsRepo.Add(topicID, title, replies); err != nil {
 		return err
 	}
+	v.invalidateSubscriptionCache()
 	v.wakeSubscriptionPoll()
 	v.invalidate()
 	invalidateTopicWindow()
@@ -159,6 +183,7 @@ func (v *View) unsubscribeTopic(topicID int) error {
 	if err := v.SubscriptionsRepo.Remove(topicID); err != nil {
 		return err
 	}
+	v.invalidateSubscriptionCache()
 	v.invalidate()
 	invalidateTopicWindow()
 	invalidateSubscriptionWindow()
@@ -200,7 +225,8 @@ func subscriptionIntervalLabel(seconds int) string {
 func (v *View) subscriptionSettingRow(c *ui.Context) {
 	t := c.Theme()
 	interval := v.subscriptionPollInterval()
-	count, _ := v.SubscriptionsRepo.Count()
+	subs, _ := v.subscriptionSnapshot()
+	count := len(subs)
 
 	ui.Column(c).FillWidth().
 		Padding(12, 14).
@@ -277,11 +303,7 @@ func (t *TopicWindow) subscriptionHeaderButton(c *ui.Context) {
 		return
 	}
 	th := c.Theme()
-
-	_, subscribed, err := t.owner.SubscriptionsRepo.Get(t.topic.ID)
-	if err != nil {
-		return
-	}
+	subscribed := t.owner.subscriptionState(t.topic.ID)
 
 	label := "订阅"
 	icon := icons.Bookmark
@@ -333,8 +355,7 @@ func (t *TopicWindow) subscriptionHeaderButton(c *ui.Context) {
 // its cancel action, and the entry to the notification list.
 func (v *View) subscriptionsPanel(c *ui.Context) {
 	t := c.Theme()
-	subs, _ := v.SubscriptionsRepo.List()
-	unread, _ := v.SubscriptionsRepo.UnreadNotificationCount()
+	subs, unread := v.subscriptionSnapshot()
 	interval := v.subscriptionPollInterval()
 
 	ui.Column(c).FillWidth().FillHeight().Grow(1).

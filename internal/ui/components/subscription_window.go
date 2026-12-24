@@ -38,8 +38,38 @@ func subscriptionWindowOpen() bool {
 	return win != nil
 }
 
+// subscriptionWindowListCache keeps the notification rows for the open list
+// window, so redraws of that window do not query SQLite every frame.
+var subscriptionWindowListCache struct {
+	sync.Mutex
+	items  []repo.SubscriptionNotification
+	err    error
+	loaded bool
+}
+
+func invalidateSubscriptionWindowCache() {
+	subscriptionWindowListCache.Lock()
+	subscriptionWindowListCache.items = nil
+	subscriptionWindowListCache.err = nil
+	subscriptionWindowListCache.loaded = false
+	subscriptionWindowListCache.Unlock()
+}
+
+func cachedSubscriptionNotifications(v *View) ([]repo.SubscriptionNotification, error) {
+	subscriptionWindowListCache.Lock()
+	defer subscriptionWindowListCache.Unlock()
+	if !subscriptionWindowListCache.loaded {
+		items, err := v.SubscriptionsRepo.Notifications(200)
+		subscriptionWindowListCache.items = items
+		subscriptionWindowListCache.err = err
+		subscriptionWindowListCache.loaded = true
+	}
+	return subscriptionWindowListCache.items, subscriptionWindowListCache.err
+}
+
 // invalidateSubscriptionWindow redraws the list when a poll adds a batch.
 func invalidateSubscriptionWindow() {
+	invalidateSubscriptionWindowCache()
 	subscriptionWindowMu.Lock()
 	win := subscriptionWindow
 	subscriptionWindowMu.Unlock()
@@ -60,7 +90,9 @@ func OpenSubscriptionWindow(v *View) {
 	}
 
 	closeSubscriptionPopup()
+	invalidateSubscriptionWindowCache()
 	_ = v.SubscriptionsRepo.MarkNotificationsRead()
+	v.invalidateSubscriptionCache()
 	v.invalidate()
 	invalidateTopicWindow()
 
@@ -80,7 +112,7 @@ func OpenSubscriptionWindow(v *View) {
 		Content: ui.View(func(c *ui.Context) {
 			useAppTheme(c)
 			t := c.Theme()
-			items, err := v.SubscriptionsRepo.Notifications(200)
+			items, err := cachedSubscriptionNotifications(v)
 
 			ui.Column(c).Fill().Padding(18).Gap(12).Background(t.Surface).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {

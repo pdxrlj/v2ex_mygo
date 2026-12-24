@@ -86,9 +86,19 @@ func move(names []string, rows []int, to int) []string {
 func (v *View) nodeRowsFor() nodeRows {
 	q := strings.ToLower(strings.TrimSpace(v.Query))
 
+	v.nodeRowsMu.Lock()
+	if v.nodeRowsCacheValid &&
+		v.nodeRowsCacheFilter == v.Filter &&
+		v.nodeRowsCacheQuery == q {
+		rows := v.nodeRowsCache
+		v.nodeRowsMu.Unlock()
+		return rows
+	}
+	v.nodeRowsMu.Unlock()
+
 	starred := v.favoriteNodeNames()
 
-	nodes := v.everyNode()
+	nodes, search := v.nodeListSnapshot()
 	byName := make(map[string]api.AllNodeInfo, len(nodes))
 	for _, n := range nodes {
 		byName[n.Name] = n
@@ -106,7 +116,10 @@ func (v *View) nodeRowsFor() nodeRows {
 		if q == "" {
 			return true
 		}
-		haystack := strings.ToLower(n.Title + " " + n.Name + " " + n.TitleAlternative)
+		haystack, ok := search[n.Name]
+		if !ok {
+			haystack = nodeSearchText(n)
+		}
 		return strings.Contains(haystack, q)
 	}
 	add := func(dst *[]api.AllNodeInfo, n api.AllNodeInfo) {
@@ -144,6 +157,12 @@ func (v *View) nodeRowsFor() nodeRows {
 			}
 			add(&rows.normal, n)
 		}
+		v.nodeRowsMu.Lock()
+		v.nodeRowsCache = rows
+		v.nodeRowsCacheFilter = v.Filter
+		v.nodeRowsCacheQuery = q
+		v.nodeRowsCacheValid = true
+		v.nodeRowsMu.Unlock()
 		return rows
 	}
 
@@ -153,6 +172,12 @@ func (v *View) nodeRowsFor() nodeRows {
 		}
 		add(&rows.normal, n)
 	}
+	v.nodeRowsMu.Lock()
+	v.nodeRowsCache = rows
+	v.nodeRowsCacheFilter = v.Filter
+	v.nodeRowsCacheQuery = q
+	v.nodeRowsCacheValid = true
+	v.nodeRowsMu.Unlock()
 	return rows
 }
 
@@ -212,4 +237,5 @@ func (v *View) persistNodeLayout() {
 	if err := saveNodeLayout(v.SettingsRepo, v.nodeLayout); err != nil {
 		v.ShowToast("保存节点排序失败")
 	}
+	v.invalidateNodeRows()
 }

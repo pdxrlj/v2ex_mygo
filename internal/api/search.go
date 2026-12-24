@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-resty/resty/v2"
@@ -46,15 +47,29 @@ type Search struct {
 
 // NewSearch returns a search client. An empty proxy connects directly.
 func NewSearch(proxy string) *Search {
-	client := resty.New().
-		// The index answers in a second or two when it answers at all; a
-		// retry would mostly mean waiting twice before the panel reports
-		// its failure.
-		SetTimeout(12 * time.Second)
+	return &Search{URL: searchURL, Client: sharedSearchClient(proxy)}
+}
+
+// searchClients keeps one HTTP client (and its connection pool) per proxy
+// setting, so repeated searches reuse connections instead of opening a new
+// transport for each request.
+var searchClients = struct {
+	sync.Mutex
+	byProxy map[string]*resty.Client
+}{byProxy: map[string]*resty.Client{}}
+
+func sharedSearchClient(proxy string) *resty.Client {
+	searchClients.Lock()
+	defer searchClients.Unlock()
+	if client, ok := searchClients.byProxy[proxy]; ok {
+		return client
+	}
+	client := resty.New().SetTimeout(12 * time.Second)
 	if proxy != "" {
 		client = client.SetProxy(proxy)
 	}
-	return &Search{URL: searchURL, Client: client}
+	searchClients.byProxy[proxy] = client
+	return client
 }
 
 // SearchTopic is one topic as the index stores it.
@@ -148,7 +163,7 @@ func (s *Search) Topics(query string, page int, sort SearchSort, node string) (*
 	var result SearchResult
 	client := s.Client
 	if client == nil {
-		client = resty.New().SetTimeout(12 * time.Second)
+		client = sharedSearchClient("")
 	}
 	resp, err := client.R().SetQueryParams(params).SetResult(&result).Get(endpoint)
 	if err != nil {

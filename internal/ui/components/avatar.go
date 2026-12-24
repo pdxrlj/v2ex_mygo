@@ -18,11 +18,16 @@ import (
 )
 
 const (
-	// maxAvatarCache caps the decoded pictures kept in memory: a long
-	// session scrolling nodes and replies must not grow the cache without
-	// end. The oldest go first and are downloaded again if a later frame
-	// shows them.
+	// maxAvatarCache caps the decoded pictures kept in memory by count, and
+	// maxAvatarBytes caps their estimated pixel memory: a long session
+	// scrolling nodes and replies must not grow the cache without end. The
+	// oldest go first and are downloaded again if a later frame shows them.
 	maxAvatarCache = 240
+	maxAvatarBytes = 128 << 20
+	// maxPictureSide is the longest side a decoded picture keeps: large
+	// screenshots and photos are scaled down while decoding, so one picture
+	// cannot hold tens of megabytes of pixels in the cache.
+	maxPictureSide = 2048
 	// maxImageDownloads bounds how many pictures download at once. A topic
 	// can show hundreds of avatars and reply pictures, and firing them all
 	// at the proxy would starve the API requests that load the next page.
@@ -56,6 +61,7 @@ type cachedPicture struct {
 	img      ui.ImageSource
 	err      error
 	failedAt time.Time
+	bytes    int
 }
 
 // avatars caches decoded pictures by URL. Decoding happens off the UI thread,
@@ -65,6 +71,7 @@ var avatars = struct {
 	sync.Mutex
 	entries map[string]*cachedPicture
 	order   []string
+	bytes   int
 	// emoticons names the pictures that look like emojis or stickers, which
 	// a reply shows at the size of its words rather than across the pane.
 	emoticons map[string]bool
@@ -159,7 +166,9 @@ func loadPicture(proxyURL, url string, wait bool, invalidate func()) (ui.ImageSo
 				avatars.Unlock()
 				return entry.img, entry.err
 			}
+			avatars.bytes -= entry.bytes
 			delete(avatars.entries, url)
+			delete(avatars.emoticons, url)
 			removeAvatarOrder(url)
 		default:
 			avatars.Unlock()
@@ -203,9 +212,16 @@ func loadPicture(proxyURL, url string, wait bool, invalidate func()) (ui.ImageSo
 // so the callers waiting in loadPicture can read it.
 func finishPicture(url string, entry *cachedPicture, img ui.ImageSource, err error, emoticon bool) {
 	avatars.Lock()
+	if old := avatars.entries[url]; old != nil && old != entry {
+		avatars.bytes -= old.bytes
+	}
 	entry.img, entry.err = img, err
 	if err != nil {
 		entry.failedAt = time.Now()
+	}
+	if img != nil {
+		entry.bytes = pictureBytes(img)
+		avatars.bytes += entry.bytes
 	}
 	if emoticon {
 		avatars.emoticons[url] = true
@@ -214,14 +230,31 @@ func finishPicture(url string, entry *cachedPicture, img ui.ImageSource, err err
 	// older entry would later evict the fresh one.
 	removeAvatarOrder(url)
 	avatars.order = append(avatars.order, url)
-	for len(avatars.order) > maxAvatarCache {
+	for len(avatars.order) > 1 &&
+		(len(avatars.order) > maxAvatarCache || avatars.bytes > maxAvatarBytes) {
 		oldest := avatars.order[0]
 		avatars.order = avatars.order[1:]
+		if old := avatars.entries[oldest]; old != nil {
+			avatars.bytes -= old.bytes
+		}
 		delete(avatars.entries, oldest)
 		delete(avatars.emoticons, oldest)
 	}
+	if avatars.bytes < 0 {
+		avatars.bytes = 0
+	}
 	avatars.Unlock()
 	close(entry.done)
+}
+
+// pictureBytes estimates the decoded memory a cached picture holds, so the
+// cache can stay within its byte budget.
+func pictureBytes(img ui.ImageSource) int {
+	w, h := ui.ImageSize(img)
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	return int(w*h) * 4
 }
 
 // removeAvatarOrder drops url from the eviction order. The caller holds
@@ -294,11 +327,11 @@ func downloadAvatarOnce(proxyURL string, url string) (ui.ImageSource, bool, bool
 		return nil, false, true
 	}
 
-	img, err := ui.DecodeImage(body)
+	img, emoticon, err := decodePicture(body)
 	if err != nil {
 		return nil, false, false
 	}
-	return img, looksLikeEmoticon(body), false
+	return img, emoticon, false
 }
 
 // maxEmoticonSide is the largest side a picture may have and still count as
@@ -310,35 +343,77 @@ const maxEmoticonSide = 1024
 // size in mind: an emoji file is small.
 const maxEmoticonBytes = 2 << 20
 
-// looksLikeEmoticon reports whether a picture is probably an emoji or a
-// sticker: a transparent edge, as those have and screenshots do not, on a
-// picture small enough to be one. Only the header is read for a picture too
-// large to be an emoticon.
-func looksLikeEmoticon(body []byte) bool {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
-	if err != nil {
-		return false
+// decodePicture decodes one downloaded picture, scaling large bitmaps down
+// to maxPictureSide and telling whether a small transparent picture is an
+// emoji or sticker. A transparent candidate is decoded once with the
+// standard decoder, which also gives its pixels for the corner check, and
+// then wrapped as a bitmap; other pictures take only the scaled bitmap path.
+func decodePicture(body []byte) (ui.ImageSource, bool, error) {
+	cfg, format, cfgErr := image.DecodeConfig(bytes.NewReader(body))
+	if cfgErr == nil &&
+		emoticonSizeCandidate(cfg, len(body)) &&
+		mayHaveTransparency(body, format) {
+		img, _, err := image.Decode(bytes.NewReader(body))
+		if err == nil {
+			return ui.NewBitmap(img), looksLikeEmoticonImage(img), nil
+		}
 	}
+	if bmp, err := ui.DecodeBitmapScaled(body, maxPictureSide); err == nil {
+		return bmp, false, nil
+	}
+	// SVG and formats the standard decoder leaves to ui.DecodeImage.
+	img, err := ui.DecodeImage(body)
+	if err != nil {
+		return nil, false, err
+	}
+	return img, false, nil
+}
+
+// emoticonSizeCandidate reports whether the picture is small and square
+// enough to be an emoji or sticker.
+func emoticonSizeCandidate(cfg image.Config, bodyLen int) bool {
 	if cfg.Width < 16 || cfg.Height < 16 ||
 		cfg.Width > maxEmoticonSide || cfg.Height > maxEmoticonSide ||
-		len(body) > maxEmoticonBytes {
+		bodyLen > maxEmoticonBytes {
 		return false
 	}
-	// Emojis are square, or near it; a wide picture with transparency is
-	// more likely a logo or a diagram.
-	if ratio := float64(cfg.Width) / float64(cfg.Height); ratio < 0.7 || ratio > 1.4 {
-		return false
-	}
+	ratio := float64(cfg.Width) / float64(cfg.Height)
+	return ratio >= 0.7 && ratio <= 1.4
+}
 
-	img, _, err := image.Decode(bytes.NewReader(body))
-	if err != nil {
+// mayHaveTransparency reports whether the format and header can carry a
+// transparent pixel, so an opaque PNG or JPEG skips the extra full decode
+// that the corner check would need. PNG colour types without alpha only
+// qualify when a tRNS chunk is present.
+func mayHaveTransparency(body []byte, format string) bool {
+	switch format {
+	case "jpeg":
 		return false
+	case "png":
+		if len(body) < 26 {
+			return true
+		}
+		switch body[25] { // PNG IHDR colour type
+		case 0, 2:
+			return bytes.Contains(body, []byte("tRNS"))
+		default:
+			return true
+		}
 	}
+	return true
+}
 
+// looksLikeEmoticonImage reports whether a decoded picture is probably an
+// emoji or a sticker: a transparent edge, as those have and screenshots do
+// not. Its size and format were already checked before decoding it.
+func looksLikeEmoticonImage(img image.Image) bool {
 	// An emoji's round shape leaves its corners and the middle of its top
 	// and bottom edges clear; a screenshot paints every one of them.
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
+	if w < 16 || h < 16 {
+		return false
+	}
 	points := [][2]int{
 		{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1},
 		{w / 2, 0}, {w / 2, h - 1}, {0, h / 2}, {w - 1, h / 2},

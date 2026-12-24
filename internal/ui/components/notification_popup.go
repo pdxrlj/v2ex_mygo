@@ -193,6 +193,7 @@ func (v *View) markSubscriptionChangesRead(changes []subscriptionChange) {
 	for _, change := range changes {
 		_ = v.SubscriptionsRepo.MarkTopicNotificationsRead(change.topicID)
 	}
+	v.invalidateSubscriptionCache()
 	v.invalidate()
 }
 

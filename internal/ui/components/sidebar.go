@@ -24,12 +24,12 @@ func (v *View) NavSidebar(c *ui.Context) {
 	}
 	favoriteCount := formatNumber(v.favoritesCount())
 	historyCount := ""
-	if n, err := v.HistoryRepo.Count(); err == nil && n > 0 {
+	if n := v.historyCount(); n > 0 {
 		historyCount = formatNumber(n)
 	}
 	unread := unreadNotificationLabel(v.unreadNotifications())
 	subscriptionCount := ""
-	if n, err := v.SubscriptionsRepo.Count(); err == nil && n > 0 {
+	if n := v.subscriptionCount(); n > 0 {
 		subscriptionCount = formatNumber(n)
 	}
 	// A found update gets a mark on 系统设置, where the install button is,

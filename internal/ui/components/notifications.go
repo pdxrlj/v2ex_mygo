@@ -333,14 +333,13 @@ func (v *View) fetchNotifications() {
 	v.invalidate()
 }
 
-// notificationsSnapshot copies what the messages page draws, so the poll can
-// replace the slice without racing the frame.
+// notificationsSnapshot returns what the messages page draws; the slice is
+// replaced when the poll finishes, never mutated in place.
 func (v *View) notificationsSnapshot() ([]api.Notification, bool, bool, string) {
 	v.notifMu.Lock()
 	defer v.notifMu.Unlock()
 
-	items := append([]api.Notification(nil), v.notifications...)
-	return items, v.notifLoading, v.notifLoaded, v.notifErr
+	return v.notifications, v.notifLoading, v.notifLoaded, v.notifErr
 }
 
 // unreadNotifications counts the reminders newer than the newest one the

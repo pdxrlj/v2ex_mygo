@@ -116,7 +116,7 @@ const historyLoadMoreDistance float32 = 120
 // the end instead of asking for clicks.
 func (v *View) historyPanel(c *ui.Context) {
 	t := c.Theme()
-	items, _ := v.HistoryRepo.List(0)
+	items, historyGen := v.historySnapshot()
 	if len(items) == 0 {
 		// Nothing is left to filter or page through; start clean when new
 		// visits arrive later.
@@ -127,7 +127,7 @@ func (v *View) historyPanel(c *ui.Context) {
 		v.resetHistoryScroll()
 	}
 	query := strings.TrimSpace(v.historyQuery)
-	matched := filterHistoryByTitle(items, v.historyQuery)
+	matched := v.historyFiltered(items, historyGen)
 
 	ui.Column(c).FillWidth().FillHeight().Grow(1).
 		Background(t.Background).
@@ -167,6 +167,7 @@ func (v *View) historyPanel(c *ui.Context) {
 									v.ShowToast("清空浏览记录失败")
 									return
 								}
+								v.invalidateHistoryCache()
 								v.historyPage = 1
 								v.historyQuery = ""
 								v.historySized = false
@@ -201,7 +202,7 @@ func (v *View) historyPanel(c *ui.Context) {
 						v.historyLoadPending = false
 						v.resetHistoryScroll()
 						query = strings.TrimSpace(v.historyQuery)
-						matched = filterHistoryByTitle(items, v.historyQuery)
+						matched = v.historyFiltered(items, historyGen)
 						v.invalidate()
 					}
 				}
@@ -423,6 +424,7 @@ func (v *View) historyRow(c *ui.Context, item repo.HistoryTopic) {
 					v.ShowToast("移除浏览记录失败")
 					return
 				}
+				v.invalidateHistoryCache()
 				v.invalidate()
 			})
 	})

@@ -153,6 +153,11 @@ type TopicWindow struct {
 	// replies change rather than on every frame.
 	thread    []replyNode
 	threadRev int
+	// replyRows is the flattened conversation list drawn by the virtual
+	// reply list, rebuilt together with thread; replyListState keeps the
+	// list's scroll and row state between frames.
+	replyRows      []replyDisplay
+	replyListState ui.ListState
 
 	// body holds the topic's Markdown; repliesMD holds one Options per
 	// reply id, so each keeps its parse between frames. bodyPictures is the
@@ -384,18 +389,12 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 									// replies scroll under it.
 									t.repliesHeader(c)
 
-									ui.Scroll(c).FillWidth().Grow(1).
-										ScrollbarInsets(6, 0, 6, 0).
-										TrackScroll(&t.replyScroll).
-										Children(func() {
-											// Leave room between the reply text and
-											// the scroll bar, which the scroll draws
-											// on its own edge.
-											ui.Column(c).FillWidth().Padding(0, 16, 0, 0).
-												Children(func() {
-													t.repliesList(c)
-												})
-										})
+									// The reply list scrolls itself: it is
+									// virtualized, so it owns the scroll state
+									// its rows and the load-more check read. An
+									// outer scroll would bind the same handle
+									// twice and panic.
+									t.repliesList(c)
 								})
 						},
 					).Fill()
@@ -631,6 +630,7 @@ func (t *TopicWindow) recordVisit(topic *api.TopicInfo) {
 		memberName = topic.Member.Username
 	}
 	if err := t.owner.HistoryRepo.Visit(topic.ID, topic.Title, nodeName, avatarURL, memberName); err == nil {
+		t.owner.invalidateHistoryCache()
 		// Refresh the main window so the sidebar's history count updates.
 		t.owner.invalidate()
 	}
@@ -1646,54 +1646,102 @@ func (t *TopicWindow) repliesList(c *ui.Context) {
 	if rebuild {
 		t.thread = threadReplies(replies)
 		t.threadRev = rev
+		t.replyRows = flattenReplies(t.thread)
 	}
 	nodes := t.thread
+	displays := t.replyRows
+	if len(displays) == 0 {
+		return
+	}
 
-	ui.Column(c).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-		roots := 0
-		for i := range nodes {
-			if nodes[i].parent >= 0 {
-				continue
-			}
-			if roots > 0 {
-				ui.Box(c).FillWidth().Height(1).
-					Background(th.Border.Alpha(0.2))
-			}
-			t.replyThread(c, nodes, i, 0, false)
-			roots++
+	t.replyListState.Key = func(i int) any {
+		if i >= 0 && i < len(displays) {
+			return nodes[displays[i].nodeIndex].reply.ID
 		}
-	})
+		return i
+	}
+	ui.List(c, &t.replyListState, len(displays), func(i int) {
+		d := displays[i]
+		t.replyDisplayRow(c, th, nodes[d.nodeIndex], d)
+	}).FillWidth().Grow(1).
+		Padding(0, 16, 8, 0).
+		ScrollbarInsets(6, 0, 6, 0).
+		TrackScroll(&t.replyScroll)
 }
 
-// replyThread draws one reply and, below it, the answers it got: the group
-// is indented and joined by a rail, so a conversation stays together and
-// its parent is always in view, as Reddit and Hacker News do. Answers
-// deeper than maxReplyDepth keep the last indent to leave the text room,
-// and carry the reply-target tag, as their parent is no longer the row
-// right above them.
-func (t *TopicWindow) replyThread(c *ui.Context, nodes []replyNode, index, depth int, attached bool) {
-	node := nodes[index]
-	t.replyRow(c, node, attached)
+// replyDisplay is one row of the flattened reply conversation: which thread
+// node it shows, how deep it is indented, and whether it starts a new root
+// conversation after the first.
+type replyDisplay struct {
+	nodeIndex int
+	depth     int
+	attached  bool
+	rootStart bool
+}
 
-	if len(node.children) == 0 {
-		return
-	}
-	if depth >= maxReplyDepth {
-		for _, child := range node.children {
-			t.replyThread(c, nodes, child, depth, false)
+// flattenReplies turns the threaded replies into rows for the virtual list:
+// depth records the indentation and attached marks a reply that directly
+// follows its parent, as the nested thread groups did.
+func flattenReplies(nodes []replyNode) []replyDisplay {
+	rows := make([]replyDisplay, 0, len(nodes))
+	var add func(index, depth int, attached bool)
+	add = func(index, depth int, attached bool) {
+		node := nodes[index]
+		rows = append(rows, replyDisplay{
+			nodeIndex: index,
+			depth:     depth,
+			attached:  attached,
+		})
+		if len(node.children) == 0 {
+			return
 		}
-		return
+		if depth >= maxReplyDepth {
+			for _, child := range node.children {
+				add(child, depth, false)
+			}
+			return
+		}
+		for _, child := range node.children {
+			add(child, depth+1, true)
+		}
 	}
 
-	th := c.Theme()
-	group := ui.Column(c).FillWidth().
-		Padding(0, 0, 0, 16).
-		Border(2, th.Border.Alpha(0.25)).
-		BorderWidth(0, 0, 0, 2)
-	group.Children(func() {
-		for _, child := range node.children {
-			t.replyThread(c, nodes, child, depth+1, true)
+	firstRoot := true
+	for i := range nodes {
+		if nodes[i].parent >= 0 {
+			continue
 		}
+		start := len(rows)
+		add(i, 0, false)
+		if !firstRoot && len(rows) > start {
+			rows[start].rootStart = true
+		}
+		firstRoot = false
+	}
+	return rows
+}
+
+// replyDisplayRow draws one flattened reply with the indentation rails of
+// its depth, and the hairline above a new root conversation.
+func (t *TopicWindow) replyDisplayRow(c *ui.Context, th *ui.Theme, node replyNode, d replyDisplay) {
+	ui.Column(c).FillWidth().Children(func() {
+		if d.rootStart {
+			ui.Box(c).FillWidth().Height(1).
+				Background(th.Border.Alpha(0.2))
+		}
+		if d.depth == 0 {
+			t.replyRow(c, node, d.attached)
+			return
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
+			for range d.depth {
+				ui.Box(c).Width(2).MarginEnd(14).
+					Background(th.Border.Alpha(0.25))
+			}
+			ui.Column(c).Grow(1).Children(func() {
+				t.replyRow(c, node, d.attached)
+			})
+		})
 	})
 }
 
