@@ -154,8 +154,18 @@ type View struct {
 	memberTopicsPage  int
 	memberTopicsEpoch int
 
-	// historyPage is the page the browsing history panel shows.
-	historyPage int
+	// historyPage is how many pages of browsing history are loaded, and
+	// historyQuery filters the list by topic title. HistoryScroll tracks
+	// the list so reaching its end can load the next page; historySized
+	// marks that it has been laid out once, so the first frame does not
+	// mistake a fresh scroll for a list too short to scroll.
+	// historyLoadPending makes the frame after an append wait for layout
+	// to measure the new rows before deciding whether to append another.
+	historyPage        int
+	historyQuery       string
+	historySized       bool
+	historyLoadPending bool
+	HistoryScroll      ui.ScrollState
 
 	// listWidth is the middle column's width in DIPs, which the divider
 	// between it and the detail drags. listSplitDragging marks a drag in

@@ -57,7 +57,7 @@ func (v *View) Detail(c *ui.Context) {
 			})
 	case "hot", "history":
 		// Like "我的主题", these pages fill the column edge to edge so the
-		// head and pager stay put and only the topic list scrolls.
+		// head stays put and only the list scrolls beneath it.
 		ui.Column(c).Grow(1).FillHeight().
 			Padding(20, 0, 0, 20).
 			Background(t.Surface).

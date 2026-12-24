@@ -2,6 +2,7 @@ package components
 
 import (
 	"fmt"
+	"strings"
 
 	"mygo_demo/internal/api"
 	"mygo_demo/internal/database/repo"
@@ -105,17 +106,28 @@ func (v *View) hotPanel(c *ui.Context) {
 		})
 }
 
+// historyLoadMoreDistance is how close to the history list's end the scroll
+// may come before the next page is added.
+const historyLoadMoreDistance float32 = 120
+
 // historyPanel draws the topics the member has visited, newest first, read
-// straight from the local history table. It offers a per-row remove and a
-// clear-all action, with paging like the "我的主题" page.
+// straight from the local history table. It offers title search, a per-row
+// remove and a clear-all action; the list adds pages as its scroll nears
+// the end instead of asking for clicks.
 func (v *View) historyPanel(c *ui.Context) {
 	t := c.Theme()
 	items, _ := v.HistoryRepo.List(0)
-	start, end, pages, page := memberTopicsPageRange(len(items), v.historyPage)
-	// Old visits stored before avatars existed are filled in from the API in
-	// the background; only the rows on screen are looked up, so paging does
-	// not burst the whole history at the API at once.
-	v.fillHistoryPosters(items[start:end])
+	if len(items) == 0 {
+		// Nothing is left to filter or page through; start clean when new
+		// visits arrive later.
+		v.historyQuery = ""
+		v.historyPage = 1
+		v.historySized = false
+		v.historyLoadPending = false
+		v.resetHistoryScroll()
+	}
+	query := strings.TrimSpace(v.historyQuery)
+	matched := filterHistoryByTitle(items, v.historyQuery)
 
 	ui.Column(c).FillWidth().FillHeight().Grow(1).
 		Background(t.Background).
@@ -126,10 +138,14 @@ func (v *View) historyPanel(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(24, 24, 0, 24).Gap(14).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Text(c, "浏览记录").FontSize(20).FontWeight(700).TextColor(t.Text)
+					count := fmt.Sprintf("%d 个", len(items))
+					if query != "" {
+						count = fmt.Sprintf("%d / %d 个", len(matched), len(items))
+					}
 					ui.Box(c).Padding(1, 8).Radius(999).
 						Background(t.Accent.Alpha(0.12)).
 						Children(func() {
-							ui.Text(c, fmt.Sprintf("%d 个", len(items))).FontSize(10).
+							ui.Text(c, count).FontSize(10).
 								TextColor(t.Accent)
 						})
 					ui.Spacer(c)
@@ -152,6 +168,10 @@ func (v *View) historyPanel(c *ui.Context) {
 									return
 								}
 								v.historyPage = 1
+								v.historyQuery = ""
+								v.historySized = false
+								v.historyLoadPending = false
+								v.resetHistoryScroll()
 								v.invalidate()
 							})
 					}
@@ -159,6 +179,32 @@ func (v *View) historyPanel(c *ui.Context) {
 
 				ui.Text(c, "打开过的主题会记在这里，按最近浏览时间排列。").
 					FontSize(11).TextColor(t.TextMuted)
+
+				if len(items) > 0 {
+					field := ui.SearchField(c, &v.historyQuery).
+						Placeholder("搜索标题…").
+						PlaceholderColor(t.TextMuted.Alpha(0.85)).
+						FontSize(12.5).
+						Height(34).
+						Padding(0, 10).
+						Radius(8).
+						Background(t.Background).
+						Border(1, t.Border.Alpha(0.4)).
+						Label("搜索浏览记录标题").
+						FillWidth()
+					if field.Changed() {
+						// A new filter starts from the first page, at the
+						// top, rather than keeping pages loaded for the old
+						// query.
+						v.historyPage = 1
+						v.historySized = false
+						v.historyLoadPending = false
+						v.resetHistoryScroll()
+						query = strings.TrimSpace(v.historyQuery)
+						matched = filterHistoryByTitle(items, v.historyQuery)
+						v.invalidate()
+					}
+				}
 
 				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25))
 			})
@@ -173,35 +219,145 @@ func (v *View) historyPanel(c *ui.Context) {
 				return
 			}
 
+			if len(matched) == 0 {
+				ui.Column(c).FillWidth().Grow(1).Center().Gap(8).Children(func() {
+					ui.Icon(c, icons.History).FontSize(28).TextColor(t.TextMuted)
+					ui.Text(c, "没有匹配的浏览记录").FontSize(13).TextColor(t.TextMuted)
+					ui.Text(c, "换个关键词试试，或清空搜索框查看全部记录。").
+						FontSize(11).TextColor(t.TextMuted)
+					ui.ButtonBase(c).Label("清空浏览记录搜索").
+						Padding(5, 12).
+						Radius(6).
+						Border(1, t.Border.Alpha(0.4)).
+						Children(func() {
+							ui.Text(c, "清空搜索").FontSize(11).TextColor(t.Text)
+						}).
+						OnClick(func() {
+							v.historyQuery = ""
+							v.historyPage = 1
+							v.historySized = false
+							v.historyLoadPending = false
+							v.resetHistoryScroll()
+							v.invalidate()
+						})
+				})
+				return
+			}
+
+			_, visible, totalPages, loadedPages := memberTopicsPageRange(len(matched), v.historyPage)
+			v.historyPage = loadedPages
+			// Old visits stored before avatars existed are filled in from the
+			// API in the background; only the rows loaded so far are looked
+			// up, so scrolling does not burst the whole history at once.
+			v.fillHistoryPosters(matched[:visible])
+
 			ui.Scroll(c).FillWidth().Grow(1).
+				TrackScroll(&v.HistoryScroll).
 				ScrollbarInsets(0, 0, 0, 0).
 				Children(func() {
 					ui.Column(c).FillWidth().Padding(12, 24, 24, 24).Gap(6).
 						Children(func() {
-							for i := start; i < end; i++ {
-								v.historyRow(c, items[i])
+							for i := 0; i < visible; i++ {
+								v.historyRow(c, matched[i])
 							}
+							v.historyListFooter(c, visible, len(matched), totalPages)
 						})
 				})
 
-			if pages > 1 {
-				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2)).Margin(0, 24, 0, 24)
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).
-					Padding(0, 24, 16, 24).Children(func() {
-					ui.Text(c, fmt.Sprintf("第 %d / %d 页 · 共 %d 条", page, pages, len(items))).
-						FontSize(11).TextColor(t.TextMuted)
-					ui.Spacer(c)
-					v.memberTopicsPageButton(c, "上一页", page > 1, func() {
-						v.historyPage = page - 1
-						v.invalidate()
-					})
-					v.memberTopicsPageButton(c, "下一页", page < pages, func() {
-						v.historyPage = page + 1
-						v.invalidate()
-					})
-				})
-			}
+			v.maybeLoadMoreHistory(len(matched))
 		})
+}
+
+// historyListFooter tells the reader how many matching rows are loaded and
+// whether scrolling will bring more. Short lists that fit one page need no
+// footer, as the old pager was hidden for them too.
+func (v *View) historyListFooter(c *ui.Context, visible, total, pages int) {
+	if pages <= 1 {
+		return
+	}
+	t := c.Theme()
+	label := fmt.Sprintf("已加载 %d / %d 条 · 继续向下滚动加载更多", visible, total)
+	if visible >= total {
+		label = fmt.Sprintf("已加载全部 %d 条", total)
+	}
+	ui.Row(c).FillWidth().Center().Padding(10, 0, 4, 0).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+	})
+}
+
+// maybeLoadMoreHistory adds the next page once the list is near its end.
+// Rows are local, so the next page shows on the following frame; a list too
+// short to scroll loads until it fills the pane or runs out of rows.
+func (v *View) maybeLoadMoreHistory(total int) {
+	_, _, pages, loaded := memberTopicsPageRange(total, v.historyPage)
+	v.historyPage = loaded
+	if loaded >= pages {
+		v.historyLoadPending = false
+		return
+	}
+	if !v.historySized {
+		// MaxY is still 0 before the first layout; wait a frame so a list
+		// that fits on screen is told apart from one not laid out yet.
+		v.historySized = true
+		v.invalidate()
+		return
+	}
+	if v.historyLoadPending {
+		// This frame appended the previous page's rows, but MaxY still
+		// belongs to the layout before them. Wait for the new layout before
+		// judging whether the list is still near its end, so one scroll
+		// adds one page instead of every remaining page.
+		v.historyLoadPending = false
+		v.invalidate()
+		return
+	}
+	if v.HistoryScroll.MaxY > 0 &&
+		v.HistoryScroll.Y < v.HistoryScroll.MaxY-historyLoadMoreDistance {
+		return
+	}
+	v.historyPage = loaded + 1
+	v.historyLoadPending = true
+	v.invalidate()
+}
+
+// resetHistoryScroll returns the history list to its top, as a new search or
+// clearing the records does.
+func (v *View) resetHistoryScroll() {
+	v.HistoryScroll.X, v.HistoryScroll.Y = 0, 0
+}
+
+// filterHistoryByTitle keeps the visits whose title contains every
+// whitespace-separated term in query, ignoring case. An empty query keeps
+// the whole list in its existing order.
+func filterHistoryByTitle(items []repo.HistoryTopic, query string) []repo.HistoryTopic {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return items
+	}
+	matched := make([]repo.HistoryTopic, 0, len(items))
+	for _, item := range items {
+		title := strings.ToLower(historyTopicTitle(item))
+		ok := true
+		for _, term := range terms {
+			if !strings.Contains(title, term) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matched = append(matched, item)
+		}
+	}
+	return matched
+}
+
+// historyTopicTitle returns the title a history row shows, falling back to
+// the topic id when an old visit was saved without one.
+func historyTopicTitle(item repo.HistoryTopic) string {
+	if item.TopicTitle != "" {
+		return item.TopicTitle
+	}
+	return fmt.Sprintf("主题 #%d", item.TopicID)
 }
 
 // historyRow shows one visited topic: its node, visit time and title, with
@@ -210,10 +366,7 @@ func (v *View) historyPanel(c *ui.Context) {
 // time sit beneath it as metadata.
 func (v *View) historyRow(c *ui.Context, item repo.HistoryTopic) {
 	t := c.Theme()
-	title := item.TopicTitle
-	if title == "" {
-		title = fmt.Sprintf("主题 #%d", item.TopicID)
-	}
+	title := historyTopicTitle(item)
 
 	row := ui.Row(c).FillWidth().Padding(12, 14).Radius(10).
 		Gap(12).AlignItems(ui.Center).
