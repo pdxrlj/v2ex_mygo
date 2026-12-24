@@ -252,12 +252,16 @@ func (t *TopicWindow) markdownPicture(c *ui.Context, raw string) {
 	if _, h := ui.ImageSize(img); h > 0 {
 		height = min(h, maxReplyPictureHeight)
 	}
-	ui.Image(c, img).
+	picture := ui.Image(c, img).
 		Height(height).
 		MaxWidthPercent(100).
 		AlignSelf(ui.Start).
 		Radius(8).
-		Cursor(ui.CursorPointer).
-		Tooltip("点击查看原图").
-		OnClick(func() { t.showPicture(img, link) })
+		Cursor(ui.CursorPointer)
+	// The hint belongs to the inline picture only; while the lightbox is
+	// open it would otherwise linger over the overlay.
+	if t.lightbox == nil {
+		picture = picture.Tooltip("点击查看原图")
+	}
+	picture.OnClick(func() { t.showPicture(img, link) })
 }

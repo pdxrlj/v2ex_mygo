@@ -102,9 +102,8 @@ func (v *View) checkSubscriptions() {
 	for _, sub := range subs {
 		topic, err := topics.Get(sub.TopicID)
 		if err != nil {
-			if err := v.SubscriptionsRepo.MarkChecked(sub.TopicID); err == nil {
-				checked = true
-			}
+			// Leave the last successful check time in place so the page does
+			// not claim a failed read was checked just now.
 			continue
 		}
 		newReplies, err := v.SubscriptionsRepo.ApplyCheck(
@@ -130,7 +129,15 @@ func (v *View) checkSubscriptions() {
 	if len(changes) > 0 {
 		invalidateTopicWindow()
 		invalidateSubscriptionWindow()
-		showSubscriptionPopup(v, changes)
+		if subscriptionWindowOpen() {
+			// The notification list is open and refreshes itself, so the
+			// new batches are already on screen: mark them read instead of
+			// leaving an unread badge for rows the member can see.
+			_ = v.SubscriptionsRepo.MarkNotificationsRead()
+			v.invalidate()
+		} else {
+			showSubscriptionPopup(v, changes)
+		}
 	}
 }
 
@@ -204,15 +211,21 @@ func (v *View) subscriptionSettingRow(c *ui.Context) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, "主题订阅").FontSize(13).
 					FontWeight(600).TextColor(t.Text)
-				ui.Text(c, fmt.Sprintf("已订阅 %d/%d", count, repo.MaxSubscriptions)).
-					FontSize(10).TextColor(t.TextMuted)
+				ui.Box(c).Padding(1, 8).Radius(999).
+					Background(t.Accent.Alpha(0.12)).
+					Children(func() {
+						ui.Text(c, fmt.Sprintf("已订阅 %d/%d", count, repo.MaxSubscriptions)).
+							FontSize(10).TextColor(t.Accent)
+					})
 				ui.Spacer(c)
 				ui.Text(c, "新回复汇总到订阅通知").
 					FontSize(11).TextColor(t.TextMuted)
 			})
 
-			ui.Text(c, "应用需保持运行；每个间隔按顺序查询一次订阅的主题。").
+			ui.Text(c, "应用需保持运行；按所选间隔依次检查每个订阅的主题。").
 				FontSize(11).TextColor(t.TextMuted)
+
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
 
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "查询间隔").FontSize(12).TextColor(t.TextMuted).Grow(1)
@@ -272,31 +285,27 @@ func (t *TopicWindow) subscriptionHeaderButton(c *ui.Context) {
 
 	label := "订阅"
 	icon := icons.Bookmark
-	background := th.Background
-	border := th.Border.Alpha(0.4)
-	foreground := th.Text
+	iconColor := th.TextMuted
+	background := ui.Transparent
 	if subscribed {
 		label = "已订阅"
 		icon = icons.BookmarkFilled
+		iconColor = th.Accent
 		background = th.Accent.Alpha(0.12)
-		border = th.Accent.Alpha(0.45)
-		foreground = th.Accent
 	}
 
 	button := ui.ButtonBase(c).Label("订阅主题").
-		Padding(6, 10).
+		Size(32, 32).
 		Radius(6).
-		Gap(5).
-		AlignItems(ui.Center).
+		Center().
 		Background(background).
-		Border(1, border).
-		Cursor(ui.CursorPointer)
-	if button.Hovered() && !subscribed {
-		button.Background(th.Surface)
+		Cursor(ui.CursorPointer).
+		Tooltip(label)
+	if button.Hovered() {
+		button.Background(th.SurfaceHover)
 	}
 	button.Children(func() {
-		ui.Icon(c, icon).FontSize(13).TextColor(foreground)
-		ui.Text(c, label).FontSize(11).TextColor(foreground)
+		ui.Icon(c, icon).FontSize(15).TextColor(iconColor)
 	}).
 		OnClick(func() {
 			if subscribed {
@@ -412,7 +421,7 @@ func (v *View) subscriptionPanelRow(c *ui.Context, sub repo.Subscription, interv
 				ui.Text(c, title).FontSize(13).FontWeight(600).
 					TextColor(t.Text).MaxLines(1)
 
-				meta := fmt.Sprintf("上次 %d 条回复 · 每 %s 检查",
+				meta := fmt.Sprintf("当前 %d 条回复 · 每 %s检查",
 					sub.LastReplies, subscriptionIntervalLabel(interval))
 				if sub.CheckedAt.Unix() > 0 {
 					meta += " · 上次检查 " + timeAgo(sub.CheckedAt.Unix())

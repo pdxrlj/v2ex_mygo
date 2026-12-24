@@ -31,7 +31,7 @@ var subscriptionPopup struct {
 // its body opens the topic, its cross and 去除通知 put it away, and it goes
 // on its own after a while.
 func showSubscriptionPopup(v *View, changes []subscriptionChange) {
-	if len(changes) == 0 || subscriptionListActive() {
+	if len(changes) == 0 || subscriptionWindowOpen() {
 		return
 	}
 	closeSubscriptionPopup()
@@ -69,7 +69,7 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 						ui.Text(c, "V2EX 订阅提醒").FontSize(13).
 							FontWeight(700).TextColor(t.Text).Grow(1)
 
-						remove := ui.ButtonBase(c).Label("去除通知").
+						remove := ui.ButtonBase(c).Label("关闭订阅提醒").
 							Size(22, 22).Radius(6).Center().
 							Cursor(ui.CursorPointer)
 						remove.Children(func() {
@@ -77,10 +77,11 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 						})
 						remove.OnClick(func() {
 							closeSubscriptionPopupWindow(win)
+							v.markSubscriptionChangesRead(changes)
 						})
 					})
 
-					body := ui.ButtonBase(c).Label("查看详情").
+					body := ui.ButtonBase(c).Label("查看提醒详情").
 						FillWidth().Padding(0, 2).AlignItems(ui.Start).
 						Cursor(ui.CursorPointer)
 					body.Children(func() {
@@ -89,7 +90,7 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 					})
 					body.OnClick(func() {
 						closeSubscriptionPopupWindow(win)
-						openSubscriptionTarget(v, changes)
+						v.openSubscriptionChanges(changes)
 					})
 
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -103,6 +104,7 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 						})
 						removeText.OnClick(func() {
 							closeSubscriptionPopupWindow(win)
+							v.markSubscriptionChangesRead(changes)
 						})
 
 						view := ui.ButtonBase(c).Label("查看详情").
@@ -113,7 +115,7 @@ func showSubscriptionPopup(v *View, changes []subscriptionChange) {
 						})
 						view.OnClick(func() {
 							closeSubscriptionPopupWindow(win)
-							openSubscriptionTarget(v, changes)
+							v.openSubscriptionChanges(changes)
 						})
 					})
 				})
@@ -181,10 +183,24 @@ func subscriptionTopicName(topicID int, title string) string {
 	return fmt.Sprintf("主题 #%d", topicID)
 }
 
-// openSubscriptionTarget opens the topic for one change, and the list for
-// several.
-func openSubscriptionTarget(v *View, changes []subscriptionChange) {
+// markSubscriptionChangesRead acknowledges the notification batches the card
+// reported, so dismissing the card or opening its topic clears them from the
+// unread count.
+func (v *View) markSubscriptionChangesRead(changes []subscriptionChange) {
+	if v.SubscriptionsRepo == nil {
+		return
+	}
+	for _, change := range changes {
+		_ = v.SubscriptionsRepo.MarkTopicNotificationsRead(change.topicID)
+	}
+	v.invalidate()
+}
+
+// openSubscriptionChanges opens the topic for one change, and the list for
+// several, acknowledging the reported batches either way.
+func (v *View) openSubscriptionChanges(changes []subscriptionChange) {
 	if len(changes) == 1 {
+		v.markSubscriptionChangesRead(changes)
 		OpenTopicWindow(v, api.TopicInfo{
 			ID:    changes[0].topicID,
 			Title: changes[0].title,

@@ -127,6 +127,45 @@ func TestApplyCheckHandlesRemovedReplies(t *testing.T) {
 	}
 }
 
+// TestMarkTopicNotificationsReadOnlyTouchesOneTopic checks that acknowledging
+// one topic's notifications leaves other topics unread.
+func TestMarkTopicNotificationsReadOnlyTouchesOneTopic(t *testing.T) {
+	subs := newTestSubscriptions(t)
+	if err := subs.Add(1, "first", 0); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if err := subs.Add(2, "second", 0); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	if _, err := subs.ApplyCheck(1, "first", 2, "alice"); err != nil {
+		t.Fatalf("ApplyCheck first: %v", err)
+	}
+	if _, err := subs.ApplyCheck(2, "second", 3, "bob"); err != nil {
+		t.Fatalf("ApplyCheck second: %v", err)
+	}
+
+	if err := subs.MarkTopicNotificationsRead(1); err != nil {
+		t.Fatalf("MarkTopicNotificationsRead: %v", err)
+	}
+	unread, err := subs.UnreadNotificationCount()
+	if err != nil {
+		t.Fatalf("UnreadNotificationCount: %v", err)
+	}
+	if unread != 1 {
+		t.Errorf("unread = %d, want 1 for the untouched topic", unread)
+	}
+	items, err := subs.Notifications(10)
+	if err != nil {
+		t.Fatalf("Notifications: %v", err)
+	}
+	for _, item := range items {
+		wantRead := item.TopicID == 1
+		if item.Read != wantRead {
+			t.Errorf("notification of topic %d read = %v, want %v", item.TopicID, item.Read, wantRead)
+		}
+	}
+}
+
 // TestRemoveSubscriptionDropsNotifications checks that unsubscribing leaves
 // neither the topic nor its notification behind.
 func TestRemoveSubscriptionDropsNotifications(t *testing.T) {

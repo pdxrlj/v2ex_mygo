@@ -245,12 +245,13 @@ func (r *Subscriptions) ApplyCheck(topicID int, title string, replies int, lastR
 	return added, nil
 }
 
-// MarkChecked records that a topic was read, for a read that could not get
-// the topic.
-func (r *Subscriptions) MarkChecked(topicID int) error {
-	if _, err := r.db.Exec(`UPDATE subscriptions SET checked_at = ?
-		WHERE topic_id = ?`, time.Now().Unix(), topicID); err != nil {
-		return fmt.Errorf("touch subscription %d: %w", topicID, err)
+// MarkTopicNotificationsRead marks one topic's notification batches as read,
+// as when the member dismisses a reminder card or opens the topic it names.
+func (r *Subscriptions) MarkTopicNotificationsRead(topicID int) error {
+	if _, err := r.db.Exec(
+		`UPDATE subscription_notifications SET read = 1
+		WHERE topic_id = ? AND read = 0`, topicID); err != nil {
+		return fmt.Errorf("mark subscription notifications of %d read: %w", topicID, err)
 	}
 	return nil
 }

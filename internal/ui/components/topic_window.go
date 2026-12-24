@@ -174,6 +174,11 @@ type TopicWindow struct {
 	// lightbox is the picture shown over the window, or nil when none is.
 	lightbox *lightbox
 
+	// profileOpen shows the member profile card over the window, and
+	// profileMember is whose card it is. The UI thread owns both.
+	profileOpen   bool
+	profileMember *api.MemberInfo
+
 	// aiOpen shows the AI summary dialog over the window. The UI thread owns
 	// aiOpen, aiLoading, aiText, aiErr, aiModel, aiReplyCount, aiSummary,
 	// aiFallback, aiCommenters and aiCommentsCollapsed; aiMu guards the
@@ -360,6 +365,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 										Background(th.Border.Alpha(0.25))
 
 									ui.Scroll(c).FillWidth().Grow(1).
+										ScrollbarInsets(6, 0, 6, 0).
 										TrackScroll(&t.bodyScroll).
 										Children(func() {
 											ui.Column(c).FillWidth().
@@ -379,6 +385,7 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 									t.repliesHeader(c)
 
 									ui.Scroll(c).FillWidth().Grow(1).
+										ScrollbarInsets(6, 0, 6, 0).
 										TrackScroll(&t.replyScroll).
 										Children(func() {
 											// Leave room between the reply text and
@@ -410,6 +417,9 @@ func (t *TopicWindow) Draw(c *ui.Context) {
 		t.maybeLoadMoreReplies()
 	}
 
+	// The profile card sits below the picture preview so an avatar opened
+	// from the card zooms above it and closing the preview returns there.
+	t.profileCardModal(c)
 	t.pictureOverlay(c)
 	t.aiSummaryModal(c)
 }
@@ -529,11 +539,12 @@ func (t *TopicWindow) splitHandle(c *ui.Context) {
 	th := c.Theme()
 
 	// The grip paints over the divider's line, so the line does not run
-	// through its dots; the fill matches the pane behind it.
+	// through its dots; the fill matches the pane behind it. Its size
+	// matches the main window's list grip so both dividers feel alike.
 	handle := ui.Box(c).Absolute().
-		Left(x-10).Top(y-28).
-		Size(20, 56).
-		Radius(10).
+		Left(x-splitGripWidth/2).Top(y-splitGripHeight/2).
+		Size(splitGripWidth, splitGripHeight).
+		Radius(splitGripWidth / 2).
 		Center().
 		Background(th.Surface).
 		Cursor(ui.CursorResizeColumn).
@@ -572,7 +583,7 @@ func (t *TopicWindow) splitHandle(c *ui.Context) {
 		color = th.TextMuted.Alpha(0.85)
 	}
 	handle.Children(func() {
-		ui.Icon(c, icons.SplitView).FontSize(18).TextColor(color)
+		ui.Icon(c, icons.SplitView).FontSize(14).TextColor(color)
 	})
 }
 
@@ -895,30 +906,67 @@ func (t *TopicWindow) header(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Text(c, topic.Title).FontSize(24).FontWeight(700).TextColor(th.Text).MaxLines(3)
 
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Avatar(c, author, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(36, 36)
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			// The text column holds only the name and the meta line, so the
+			// two lines stay shorter than the avatar and centre inside it;
+			// the action buttons sit beside the column instead of in the
+			// name line, where their height would push the meta line past
+			// the avatar.
+			t.profileAvatarButton(c, author, avatarURL, 36, topic.Member)
 
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, author).FontSize(12).FontWeight(600).TextColor(th.Text)
+					ui.Text(c, author).FontSize(13).FontWeight(600).
+						TextColor(th.Text).SingleLine()
 					if topic.Member != nil && topic.Member.Pro > 0 {
 						ui.Badge(c, "PRO")
 					}
 				})
-				meta := formatDateTime(topic.Created) +
-					fmt.Sprintf(" · %d 回复 · %d 收藏 · %d 感谢",
-						topic.Replies, topic.Stars, topic.Thanks)
-				ui.Text(c, meta).FontSize(11).TextColor(th.TextMuted)
+				// The date and counts sit under the author line; a hairline
+				// sets the date apart from the number-plus-label counts,
+				// which stay quiet at zero.
+				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, formatDateTime(topic.Created)).
+						FontSize(10).TextColor(th.TextMuted).SingleLine()
+					ui.Box(c).Width(1).Height(8).
+						Background(th.Border.Alpha(0.5))
+					topicStat(c, th, topic.Replies, "回复")
+					topicStat(c, th, topic.Stars, "收藏")
+					topicStat(c, th, topic.Thanks, "感谢")
+				})
 			})
 
-			aiSummaryHeaderButton(c, "AI 总结", t.openAISummary)
-
-			t.subscriptionHeaderButton(c)
-
-			ui.PrimaryButton(c, "在浏览器打开").OnClick(func() {
-				go mygo.Shell.OpenExternal(topicURL(*topic))
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				aiSummaryHeaderButton(c, "AI 总结", t.openAISummary)
+				t.subscriptionHeaderButton(c)
+				t.openInBrowserButton(c)
 			})
 		})
+	})
+}
+
+// topicStat is one count of the topic header: the number stands out when
+// there is something to count and stays as quiet as its label at zero.
+func topicStat(c *ui.Context, th *ui.Theme, count int, label string) {
+	numberColor, weight := th.TextMuted, 500
+	if count > 0 {
+		numberColor, weight = th.Text, 600
+	}
+	ui.Row(c).AlignItems(ui.Baseline).Gap(2).Children(func() {
+		ui.Text(c, strconv.Itoa(count)).FontSize(11).FontWeight(weight).
+			TextColor(numberColor).SingleLine()
+		ui.Text(c, label).FontSize(10).TextColor(th.TextMuted).SingleLine()
+	})
+}
+
+// openInBrowserButton opens the topic on v2ex.com. It is an icon button in
+// the header's action cluster, so it takes no width from the author and
+// meta lines while its tooltip names it.
+func (t *TopicWindow) openInBrowserButton(c *ui.Context) {
+	headerButtonIcon(c, "在浏览器打开", func() {
+		go mygo.Shell.OpenExternal(topicURL(*t.topic))
+	}, func() ui.Element {
+		return ui.Icon(c, icons.ArrowUpRight).FontSize(15).TextColor(c.Theme().TextMuted)
 	})
 }
 
@@ -1924,8 +1972,7 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 	}
 
 	row.Children(func() {
-		ui.Avatar(c, author,
-			avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(26, 26)
+		t.profileAvatarButton(c, author, avatarURL, 26, reply.Member)
 
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -2050,25 +2097,28 @@ func (t *TopicWindow) replyContent(c *ui.Context, content string, links []pictur
 		// one is the same even on a line of its own.
 		emoticon := emoticonPicture(link.url) ||
 			(inlinePictureLink(content, link) && squarePicture(img))
+		var picture ui.Element
 		if emoticon {
-			ui.Image(c, img).Height(maxReplyEmoticonHeight).
+			picture = ui.Image(c, img).Height(maxReplyEmoticonHeight).
 				AlignSelf(ui.Start).
 				Radius(4).
-				Cursor(ui.CursorPointer).
-				Tooltip("点击查看原图").
-				OnClick(func() { t.showPicture(img, link.url) })
+				Cursor(ui.CursorPointer)
 		} else {
 			// A picture keeps its own size until it would be taller than the
 			// cap; a taller one becomes a thumbnail that opens the lightbox.
 			_, height := ui.ImageSize(img)
-			ui.Image(c, img).Height(min(height, maxReplyPictureHeight)).
+			picture = ui.Image(c, img).Height(min(height, maxReplyPictureHeight)).
 				MaxWidthPercent(100).
 				AlignSelf(ui.Start).
 				Radius(8).
-				Cursor(ui.CursorPointer).
-				Tooltip("点击查看原图").
-				OnClick(func() { t.showPicture(img, link.url) })
+				Cursor(ui.CursorPointer)
 		}
+		// The hint belongs to the inline picture only; while the lightbox is
+		// open it would otherwise linger over the overlay.
+		if t.lightbox == nil {
+			picture = picture.Tooltip("点击查看原图")
+		}
+		picture.OnClick(func() { t.showPicture(img, link.url) })
 		start = link.end
 		drawn = true
 	}

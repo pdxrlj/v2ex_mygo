@@ -204,11 +204,7 @@ func (v *View) nodeRow(c *ui.Context, n api.AllNodeInfo) {
 
 			ui.Column(c).Grow(1).Gap(2).
 				Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).
-						Children(func() {
-							ui.Text(c, n.Title).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine()
-							ui.Text(c, n.Name).FontSize(11).TextColor(t.TextMuted).SingleLine()
-						})
+					ui.Text(c, n.Title).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine()
 					ui.Text(c, fmt.Sprintf("%s 主题 · %d 收藏", formatNumber(n.Topics), n.Stars)).
 						FontSize(11).
 						TextColor(t.TextMuted).

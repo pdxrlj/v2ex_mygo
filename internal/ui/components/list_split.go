@@ -39,11 +39,11 @@ func navRailWidth(winW float32) float32 {
 	return navRailFull
 }
 
-// The grip's size: a thin strip of dots on the divider, tall enough to grab
+// The split grip's size: a thin strip of dots on a divider, tall enough to grab
 // and narrow enough to read as the divider itself.
 const (
-	listSplitGripWidth  float32 = 16
-	listSplitGripHeight float32 = 48
+	splitGripWidth  float32 = 16
+	splitGripHeight float32 = 48
 )
 
 // listSplitSettle is how often a drag in progress writes the width, so a
@@ -110,8 +110,12 @@ func (v *View) listSplitGrip(c *ui.Context, list ui.Element) {
 	}
 
 	handle := ui.Box(c).AttachTo(list, ui.AnchorRight, ui.AnchorCenter).
-		Size(listSplitGripWidth, listSplitGripHeight).
-		Radius(listSplitGripWidth / 2).
+		Size(splitGripWidth, splitGripHeight).
+		Radius(splitGripWidth / 2).
+		// Painting the pane colour over the divider leaves a blank gap
+		// around the dots instead of letting the hairline run through them,
+		// as the topic window's grip does.
+		Background(th.Surface).
 		Center().
 		Cursor(ui.CursorResizeColumn).
 		Tooltip("拖动调整列表宽度，双击复位")

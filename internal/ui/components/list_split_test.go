@@ -131,7 +131,18 @@ func TestListSplitGripFollowsTheColumnEdge(t *testing.T) {
 	if left >= edge || right <= edge {
 		t.Errorf("the grip spans %d..%d, so it does not straddle the divider at %d", left, right, edge)
 	}
-	if width := right - left + 1; width > int(listSplitGripWidth)+4 {
-		t.Errorf("the grip is %d DIPs wide, want about %v", width, listSplitGripWidth)
+	if width := right - left + 1; width > int(splitGripWidth)+4 {
+		t.Errorf("the grip is %d DIPs wide, want about %v", width, splitGripWidth)
+	}
+
+	// The hairline stops short of the grip, leaving a blank gap around the
+	// dots instead of running through them.
+	line := img.RGBAAt(edge-1, y-40)
+	gap := img.RGBAAt(edge-1, y-20)
+	if line == plain {
+		t.Errorf("divider hairline is missing above the grip")
+	}
+	if gap != plain {
+		t.Errorf("divider hairline runs through the grip gap: %v, want the pane colour %v", gap, plain)
 	}
 }

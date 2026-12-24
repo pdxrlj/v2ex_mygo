@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>侧栏每日签到卡 · 六个候选缩略图</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    background: #0f0f12; color: #f4f4f5; -webkit-font-smoothing: antialiased;
+    width: 1440px; height: 820px; overflow: hidden;
+  }
+  .board { width: 1440px; height: 820px; padding: 26px 44px 24px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .kicker { font-size: 12px; color: #85858f; margin-bottom: 5px; }
+  h1 { margin: 0; font-size: 23px; font-weight: 700; letter-spacing: -.01em; }
+  header p { margin: 0; max-width: 620px; font-size: 12.5px; line-height: 1.65; color: #9a9aa5; }
+  .grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 12px 14px; }
+  .cell { background: #17171b; border: 1px solid rgba(255,255,255,.07); border-radius: 12px; padding: 11px 14px 12px; display: flex; flex-direction: column; min-height: 0; }
+  .c-head { display: flex; align-items: baseline; gap: 9px; white-space: nowrap; overflow: hidden; }
+  .tag { font-size: 11px; color: #7f7f8a; }
+  .name { font-size: 13px; font-weight: 600; color: #e4e4e7; }
+  .pick { margin-left: auto; font-size: 11px; font-weight: 600; color: #60a5fa; }
+  .stage { margin-top: 9px; flex: 1; min-height: 0; border-radius: 9px; background: #111114; display: grid; place-items: center; }
+
+  /* shared card bits */
+  .dcard { width: 200px; flex: none; font-variant-numeric: tabular-nums; color: #f4f4f5; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; flex: none; }
+  .gold { background: #f5b942; } .silver { background: #b8c2ce; } .copper { background: #dd8e62; }
+  .icon-btn { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; display: grid; place-items: center; background: transparent; color: #85858f; }
+  .ic { width: 1em; height: 1em; display: block; }
+  .btn { height: 26px; padding: 0 14px; border: 0; border-radius: 7px; background: #3b82f6; color: #fff; font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 4px 10px rgba(59,130,246,.28); }
+
+  /* 1 · A wallet */
+  .a { border-radius: 12px; padding: 10px 12px 12px; background: linear-gradient(180deg,#222226,#1d1d21); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 12px 26px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.055); }
+  .a-head { height: 24px; display: flex; align-items: center; justify-content: space-between; }
+  .a-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #a1a1aa; }
+  .a-label .ic { font-size: 14px; color: #f59e0b; }
+  .a-grid { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
+  .a-cell + .a-cell { border-left: 1px solid rgba(255,255,255,.075); padding-left: 10px; }
+  .a-num { font-size: 20px; line-height: 1.15; font-weight: 650; letter-spacing: -.01em; }
+  .a-unit { margin-top: 4px; display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: #a1a1aa; }
+  .a-div { height: 1px; background: rgba(255,255,255,.075); margin: 10px 0 8px; }
+  .a-foot { min-height: 26px; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .a-foot .sd { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.16); margin: 0 2px; }
+  .a-foot b { color: #4ade80; font-weight: 600; }
+  .a-foot span { color: #a1a1aa; font-size: 11.5px; }
+  .a-foot .sp { flex: 1; }
+
+  /* 2 · B streak */
+  .b { border-radius: 14px; padding: 11px 12px 12px; background: radial-gradient(130px 96px at 12% -8%, rgba(245,158,11,.15), transparent 70%), linear-gradient(180deg,#242327,#1c1c20); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 12px 26px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.055); }
+  .b-head { height: 24px; display: flex; align-items: center; gap: 6px; }
+  .b-title { font-size: 12px; color: #a1a1aa; }
+  .pill { height: 21px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600; background: rgba(34,197,94,.15); color: #4ade80; }
+  .b-head .sp { flex: 1; }
+  .b-hero { margin-top: 5px; }
+  .b-cap { font-size: 11.5px; color: #a1a1aa; }
+  .b-num { margin-top: 2px; font-size: 33px; line-height: 1.02; font-weight: 700; letter-spacing: -.025em; }
+  .b-num small { font-size: 13px; font-weight: 500; color: #a1a1aa; margin-left: 4px; letter-spacing: 0; }
+  .b-strip { margin-top: 9px; height: 31px; padding: 0 9px; border-radius: 9px; display: flex; align-items: center; justify-content: space-between; background: rgba(0,0,0,.24); border: 1px solid rgba(255,255,255,.07); font-size: 11.5px; color: #a1a1aa; }
+  .b-strip span { display: inline-flex; align-items: center; gap: 4px; }
+  .b-strip b { color: #f4f4f5; font-weight: 650; font-size: 12px; }
+
+  /* 3 · wallet tiles */
+  .w3 { border-radius: 12px; padding: 11px 12px 12px; background: #1e1e22; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 12px 26px rgba(0,0,0,.34); }
+  .w3-head { display: flex; align-items: center; justify-content: space-between; height: 24px; }
+  .w3-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #a1a1aa; }
+  .w3-label .ic { font-size: 14px; color: #f59e0b; }
+  .w3-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .w3-tile { border-radius: 9px; padding: 7px 7px 6px; background: rgba(245,185,66,.13); border: 1px solid rgba(245,185,66,.30); }
+  .w3-tile.s { background: rgba(184,194,206,.11); border-color: rgba(184,194,206,.28); }
+  .w3-tile.c { background: rgba(221,142,98,.12); border-color: rgba(221,142,98,.30); }
+  .w3-tile b { display: block; font-size: 17px; line-height: 1.15; font-weight: 650; }
+  .w3-tile span { font-size: 10.5px; color: #d9b25f; }
+  .w3-tile.s span { color: #b8c2ce; } .w3-tile.c span { color: #dd9d7a; }
+  .w3-foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+  .w3-foot .sd { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; }
+  .w3-foot b { color: #4ade80; font-weight: 600; }
+  .w3-foot span { font-size: 11.5px; color: #a1a1aa; }
+  .w3-foot .sp { flex: 1; }
+
+  /* 4 · C ledger */
+  .c { position: relative; border-radius: 10px; padding: 11px 12px 12px; background: radial-gradient(150px 92px at 0% 0%, rgba(34,197,94,.13), transparent 72%), linear-gradient(180deg,#202024,#1c1c20); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 12px 26px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.05); }
+  .c-top { height: 24px; display: flex; align-items: center; gap: 6px; }
+  .c-headline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: #4ade80; }
+  .c-headline .ic { font-size: 16px; }
+  .c-top .sp { flex: 1; }
+  .c-streak { margin: 2px 0 0 22px; font-size: 11.5px; line-height: 1.4; color: #a1a1aa; }
+  .c-perf { position: relative; height: 1px; margin: 11px 0 9px; border-top: 1px dashed rgba(255,255,255,.17); }
+  .c-perf i { position: absolute; top: -6px; width: 12px; height: 12px; border-radius: 50%; background: #27272a; }
+  .c-perf i.l { left: -18px; } .c-perf i.r { right: -18px; }
+  .c-ledger { display: flex; flex-direction: column; gap: 4px; }
+  .c-row { height: 19px; display: flex; align-items: center; }
+  .c-k { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #a1a1aa; }
+  .c-dots { flex: 1; min-width: 10px; margin: 2px 7px 0; border-bottom: 1px dotted rgba(255,255,255,.22); transform: translateY(-1px); }
+  .c-v { font-family: "Cascadia Mono", "Consolas", ui-monospace, monospace; font-size: 13px; font-weight: 600; }
+  /* note: thumbnail stage is #111114, notch color blends via transparent mask not needed at thumbnail scale */
+  .stage .c-perf i { background: #111114; }
+
+  /* 5 · health ring */
+  .w5 { border-radius: 14px; padding: 11px 12px 12px; background: #1c1c1e; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 12px 26px rgba(0,0,0,.34); }
+  .w5-top { display: flex; align-items: center; gap: 10px; }
+  .w5-ring { width: 44px; height: 44px; flex: none; position: relative; }
+  .w5-ring svg { width: 44px; height: 44px; display: block; }
+  .w5-ring .chk { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; color: #4ade80; }
+  .w5-status { font-size: 13.5px; font-weight: 650; color: #4ade80; }
+  .w5-sub { margin-top: 3px; font-size: 11.5px; color: #a1a1aa; }
+  .w5-strip { margin-top: 10px; height: 30px; padding: 0 9px; border-radius: 8px; background: rgba(255,255,255,.045); display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #a1a1aa; }
+  .w5-strip span { display: inline-flex; align-items: center; gap: 4px; }
+  .w5-strip b { color: #f4f4f5; font-weight: 650; }
+
+  /* 6 · geometric blocks */
+  .w6 { border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 12px 26px rgba(0,0,0,.34); }
+  .w6-tiles { display: grid; grid-template-columns: repeat(3, 1fr); height: 62px; }
+  .w6-tile { padding: 9px 8px 6px; background: #d9ac4e; color: #17140d; }
+  .w6-tile.s { background: #a7b3bf; color: #12161a; }
+  .w6-tile.c { background: #c87d57; color: #1b0e08; }
+  .w6-tile b { display: block; font-size: 20px; line-height: 1.05; font-weight: 800; letter-spacing: -.02em; }
+  .w6-tile span { font-size: 10.5px; font-weight: 700; opacity: .78; }
+  .w6-bar { height: 36px; padding: 0 11px; background: #17171a; display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+  .w6-bar b { color: #f4f4f5; font-weight: 600; }
+  .w6-bar span { color: #fbbf24; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  footer { flex: none; display: flex; justify-content: space-between; font-size: 12px; color: #7e7e89; padding-top: 2px; }
+  footer b { color: #a1a1aa; font-weight: 500; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v5c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 11v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+</svg>
+
+<div class="board">
+  <header>
+    <div>
+      <div class="kicker">V2EX 客户端 · 侧栏每日签到卡重设计</div>
+      <h1>六个候选缩略图 · 三套逻辑各出两种</h1>
+    </div>
+    <p>同一组真实字段（1 金币 · 61 银币 · 41 铜币 / 已连续签到 831 天）。标「做成完整版」的三张骨架互不相同：横向资产栅格、单数字巨字、纵向点线小票。</p>
+  </header>
+
+  <div class="grid">
+    <div class="cell">
+      <div class="c-head"><span class="tag">最佳设计师 1 · Erik Spiekermann</span><span class="name">资产三栏 · 轻状态条</span><span class="pick">做成方向 A</span></div>
+      <div class="stage">
+        <div class="dcard a">
+          <div class="a-head"><span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span><span class="icon-btn"><svg class="ic"><use href="#i-refresh"/></svg></span></div>
+          <div class="a-grid">
+            <div class="a-cell"><div class="a-num">1</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+            <div class="a-cell"><div class="a-num">61</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+            <div class="a-cell"><div class="a-num">41</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+          </div>
+          <div class="a-div"></div>
+          <div class="a-foot"><i class="sd"></i><b>已签到</b><span>连续 831 天</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <div class="c-head"><span class="tag">最佳设计师 2 · 原研哉</span><span class="name">连续天数巨字</span><span class="pick">做成方向 B</span></div>
+      <div class="stage">
+        <div class="dcard b">
+          <div class="b-head"><span class="b-title">今日签到</span><span class="pill"><svg class="ic" style="font-size:11px"><use href="#i-check"/></svg>已签到</span><span class="sp"></span><span class="icon-btn"><svg class="ic"><use href="#i-refresh"/></svg></span></div>
+          <div class="b-hero"><div class="b-cap">连续签到</div><div class="b-num">831<small>天</small></div></div>
+          <div class="b-strip"><span><i class="dot gold"></i>金币 <b>1</b></span><span><i class="dot silver"></i>银币 <b>61</b></span><span><i class="dot copper"></i>铜币 <b>41</b></span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <div class="c-head"><span class="tag">现实参照 1 · Wallet 资产卡</span><span class="name">金属币色块</span></div>
+      <div class="stage">
+        <div class="dcard w3">
+          <div class="w3-head"><span class="w3-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span><span class="icon-btn"><svg class="ic"><use href="#i-refresh"/></svg></span></div>
+          <div class="w3-tiles">
+            <div class="w3-tile"><b>1</b><span>金币</span></div>
+            <div class="w3-tile s"><b>61</b><span>银币</span></div>
+            <div class="w3-tile c"><b>41</b><span>铜币</span></div>
+          </div>
+          <div class="w3-foot"><i class="sd"></i><b>已签到</b><span>连续 831 天</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <div class="c-head"><span class="tag">现实参照 2 · 账单明细</span><span class="name">点线签到小票</span><span class="pick">做成方向 C</span></div>
+      <div class="stage">
+        <div class="dcard c">
+          <div class="c-top"><span class="c-headline"><svg class="ic"><use href="#i-check-circle"/></svg>今日已签到</span><span class="sp"></span><span class="icon-btn"><svg class="ic"><use href="#i-refresh"/></svg></span></div>
+          <div class="c-streak">已连续签到 831 天</div>
+          <div class="c-perf"><i class="l"></i><i class="r"></i></div>
+          <div class="c-ledger">
+            <div class="c-row"><span class="c-k"><i class="dot gold"></i>金币</span><span class="c-dots"></span><span class="c-v">1</span></div>
+            <div class="c-row"><span class="c-k"><i class="dot silver"></i>银币</span><span class="c-dots"></span><span class="c-v">61</span></div>
+            <div class="c-row"><span class="c-k"><i class="dot copper"></i>铜币</span><span class="c-dots"></span><span class="c-v">41</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <div class="c-head"><span class="tag">秒数轮盘 · App #9 Health Color-Code</span><span class="name">今日闭环</span></div>
+      <div class="stage">
+        <div class="dcard w5">
+          <div class="w5-top">
+            <div class="w5-ring">
+              <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" fill="none" stroke="rgba(34,197,94,.22)" stroke-width="4"/><circle cx="22" cy="22" r="18" fill="none" stroke="#22c55e" stroke-width="4" stroke-linecap="round" stroke-dasharray="113 113" transform="rotate(-90 22 22)"/></svg>
+              <span class="chk"><svg class="ic" style="font-size:15px"><use href="#i-check"/></svg></span>
+            </div>
+            <div><div class="w5-status">已签到</div><div class="w5-sub">连续 831 天</div></div>
+          </div>
+          <div class="w5-strip"><span><i class="dot gold"></i>金币 <b>1</b></span><span><i class="dot silver"></i>银币 <b>61</b></span><span><i class="dot copper"></i>铜币 <b>41</b></span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cell">
+      <div class="c-head"><span class="tag">秒数轮盘 · East #9 田中一光</span><span class="name">硬边色块三格</span></div>
+      <div class="stage">
+        <div class="dcard w6">
+          <div class="w6-tiles">
+            <div class="w6-tile"><b>1</b><span>金币</span></div>
+            <div class="w6-tile s"><b>61</b><span>银币</span></div>
+            <div class="w6-tile c"><b>41</b><span>铜币</span></div>
+          </div>
+          <div class="w6-bar"><b>已签到</b><span>831 天</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span><b>选定：</b>方向 A = 候选 1、方向 B = 候选 2、方向 C = 候选 4；另外三张是备选，看中哪张可做成完整版。</span>
+    <span>1440 × 820 · 卡片均为 200 DIP 实际尺寸</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -28,14 +28,14 @@ const (
 	subscriptionWindowMinHeight = 360
 )
 
-// subscriptionListActive reports whether the notification list has the
-// focus, as when the user is reading it. A reminder card would then only
-// cover the list, and the list refreshes itself when the poll adds a batch.
-func subscriptionListActive() bool {
+// subscriptionWindowOpen reports whether the notification list window is
+// open, whether or not it has the focus. An open list refreshes itself when
+// the poll adds a batch, so a reminder card is not needed on top of it.
+func subscriptionWindowOpen() bool {
 	subscriptionWindowMu.Lock()
 	win := subscriptionWindow
 	subscriptionWindowMu.Unlock()
-	return win != nil && win.IsFocused()
+	return win != nil
 }
 
 // invalidateSubscriptionWindow redraws the list when a poll adds a batch.

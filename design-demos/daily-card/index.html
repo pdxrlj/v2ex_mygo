@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>侧栏每日签到卡 · 三个重设计方向</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 36px 48px 56px;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    background: #101013; color: #f4f4f5; -webkit-font-smoothing: antialiased;
+  }
+  .kicker { font-size: 12px; color: #85858f; margin-bottom: 8px; }
+  h1 { margin: 0 0 10px; font-size: 28px; letter-spacing: -.01em; }
+  .lede { margin: 0 0 26px; max-width: 780px; font-size: 14px; line-height: 1.75; color: #a2a2ad; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; max-width: 1520px; }
+  .card { background: #17171b; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+  .card img { display: block; width: 100%; height: auto; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .body h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .body h2 span { color: #7f7f8a; font-weight: 500; font-size: 13px; margin-left: 6px; }
+  .body p { margin: 0; font-size: 12.5px; line-height: 1.7; color: #9a9aa5; }
+  .links { margin-top: auto; padding-top: 10px; display: flex; gap: 14px; font-size: 12.5px; }
+  .links a { color: #7fb0ff; text-decoration: none; }
+  .links a:hover { text-decoration: underline; }
+  .thumbs { margin-top: 26px; max-width: 1520px; background: #17171b; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 16px 18px; }
+  .thumbs h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+  .thumbs p { margin: 0 0 12px; font-size: 12.5px; line-height: 1.7; color: #9a9aa5; }
+  .thumbs img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid rgba(255,255,255,.06); }
+</style>
+</head>
+<body>
+  <div class="kicker">V2EX 客户端 · 侧栏每日签到卡重设计</div>
+  <h1>三个方向初稿 · 等你看一眼再定</h1>
+  <p class="lede">同一个 200 DIP 宽的侧栏位置、同一组真实数据（1 金币 · 61 银币 · 41 铜币，已连续签到 831 天）。三版骨架不同：A 是余额先行的三栏栅格，B 是连续天数当主角的巨字，C 是状态先行、账目在后的点线小票。每张图左侧是它在真实侧栏里的样子，中间是 2× 细节，右侧是未签到、未登录与浅色主题。</p>
+
+  <div class="grid">
+    <article class="card">
+      <img src="shots/direction-a-wallet.png" alt="方向 A 完整版截图">
+      <div class="body">
+        <h2>方向 A · 余额三栏，状态让位<span>克制的信息秩序</span></h2>
+        <p>金币、银币、铜币各占一栏（20px 数字），签到状态收成底部一行；已签到时只留右上角刷新，未签到才出现唯一的蓝色「签到」主按钮。</p>
+        <div class="links"><a href="direction-a-wallet.html">打开方向 A 原型</a><a href="shots/direction-a-wallet.png">查看截图</a></div>
+      </div>
+    </article>
+    <article class="card">
+      <img src="shots/direction-b-streak.png" alt="方向 B 完整版截图">
+      <div class="body">
+        <h2>方向 B · 连续天数当主角<span>留白与仪式感</span></h2>
+        <p>33px 的「831 天」压过一切，标题与余额退到辅助层级；余额收进底部一条资产条，未签到时出现整行「立即签到」按钮。</p>
+        <div class="links"><a href="direction-b-streak.html">打开方向 B 原型</a><a href="shots/direction-b-streak.png">查看截图</a></div>
+      </div>
+    </article>
+    <article class="card">
+      <img src="shots/direction-c-ledger.png" alt="方向 C 完整版截图">
+      <div class="body">
+        <h2>方向 C · 签到小票<span>状态先行，账目在后</span></h2>
+        <p>上半张先给今日结论与连续天数，打孔虚线（两侧半圆缺口）下方用点线账目逐行列出三种币值；未签到时票底出现主按钮。</p>
+        <div class="links"><a href="direction-c-ledger.html">打开方向 C 原型</a><a href="shots/direction-c-ledger.png">查看截图</a></div>
+      </div>
+    </article>
+  </div>
+
+  <section class="thumbs">
+    <h3>六个候选缩略图（备选三张也在里面）</h3>
+    <p>三套逻辑各出两种：最佳设计师 ×2、现实参照 ×2、秒数轮盘 ×2。标「做成完整版」的是上面三个方向；另外三张是备选，看中哪张可以再做完整版。</p>
+    <img src="shots/thumbs.png" alt="六个候选缩略图">
+  </section>
+</body>
+</html>

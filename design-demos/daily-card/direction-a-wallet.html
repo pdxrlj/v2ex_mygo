@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>侧栏每日签到卡 · 方向 A · 余额三栏，状态让位</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: #101013;
+    color: #f4f4f5;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  svg.ic { width: 1em; height: 1em; display: block; flex: none; }
+
+  /* ---------- board ---------- */
+  .board {
+    width: 1440px; height: 900px;
+    padding: 34px 56px 18px;
+    display: flex; flex-direction: column;
+    background:
+      radial-gradient(900px 520px at 80% -12%, rgba(59,130,246,.07), transparent 62%),
+      radial-gradient(720px 420px at 4% 110%, rgba(255,255,255,.035), transparent 60%),
+      #101013;
+  }
+  .head {
+    flex: none;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 40px;
+    padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .kicker { font-size: 12px; font-weight: 500; color: #85858f; margin-bottom: 7px; letter-spacing: .01em; }
+  h1 { margin: 0; font-size: 27px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; color: #fafafa; }
+  h1 em { font-style: normal; color: #7f7f8a; font-weight: 500; }
+  .lede { margin: 0; max-width: 520px; font-size: 13px; line-height: 1.75; color: #a2a2ad; }
+
+  .stage {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 320px 1fr 236px; gap: 40px;
+    padding-top: 20px;
+  }
+  .col-label { font-size: 12px; font-weight: 500; color: #8a8a95; margin-bottom: 10px; }
+  .ctx-col, .detail-col { display: flex; flex-direction: column; min-height: 0; }
+
+  /* ---------- theme tokens ---------- */
+  .dark {
+    --rail: #27272a;
+    --card: #1e1e22;
+    --card-border: rgba(255,255,255,.08);
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --faint: #85858f;
+    --line: rgba(255,255,255,.075);
+    --accent: #3b82f6;
+    --green: #4ade80;
+    --amber: #fbbf24;
+    --gold: #f5b942;
+    --silver: #b8c2ce;
+    --copper: #dd8e62;
+    --shadow: 0 12px 26px rgba(0,0,0,.34);
+    --inset: inset 0 1px 0 rgba(255,255,255,.055);
+    --refresh-hover: rgba(255,255,255,.07);
+    --coin-icon: #f59e0b;
+    --ghost: rgba(255,255,255,.06);
+  }
+  .light {
+    --rail: #f4f4f5;
+    --card: #ffffff;
+    --card-border: #e4e4e7;
+    --text: #18181b;
+    --muted: #71717a;
+    --faint: #8b8b95;
+    --line: rgba(24,24,27,.09);
+    --accent: #2563eb;
+    --green: #15803d;
+    --amber: #b45309;
+    --gold: #d97706;
+    --silver: #7c8a9c;
+    --copper: #b96a3e;
+    --shadow: 0 6px 16px rgba(24,24,27,.10);
+    --inset: inset 0 1px 0 rgba(255,255,255,.9);
+    --refresh-hover: rgba(24,24,27,.06);
+    --coin-icon: #d97706;
+    --ghost: rgba(24,24,27,.065);
+  }
+
+  /* ---------- app window fragment ---------- */
+  .win {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+    border-radius: 12px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.09);
+    background: #18181b;
+    box-shadow: 0 26px 60px rgba(0,0,0,.48), 0 2px 6px rgba(0,0,0,.35);
+  }
+  .win-bar {
+    flex: none; height: 38px; padding: 0 12px;
+    display: flex; align-items: center; gap: 8px;
+    background: #202024; border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  .logo {
+    width: 21px; height: 21px; border-radius: 6px; background: #3b82f6;
+    display: grid; place-items: center;
+    color: #fff; font-size: 12px; font-weight: 800; line-height: 1;
+  }
+  .win-bar b { font-size: 12px; font-weight: 700; letter-spacing: .05em; color: #f4f4f5; }
+  .crumb { font-size: 11px; color: #82828c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .win-body { flex: 1; min-height: 0; display: flex; }
+  .rail {
+    flex: none; width: 220px; padding: 8px 10px 10px;
+    display: flex; flex-direction: column;
+    background: var(--rail);
+    border-right: 1px solid rgba(255,255,255,.055);
+  }
+  .nav-head {
+    height: 24px; padding: 0 6px; margin-bottom: 4px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 600; color: #b4b4bd;
+  }
+  .nav-head .ic { font-size: 13px; color: #8b8b95; }
+  .nav-sec { font-size: 11px; font-weight: 600; color: #a1a1aa; margin: 11px 6px 5px; }
+  .nav-item {
+    height: 30px; padding: 0 8px; border-radius: 6px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: #d4d4d8; white-space: nowrap;
+  }
+  .nav-item .ic { font-size: 15px; color: #92929c; }
+  .nav-item.active { background: rgba(59,130,246,.12); color: #f4f4f5; }
+  .nav-item.active .ic { color: #60a5fa; }
+  .nav-item .cnt { margin-left: auto; font-size: 11px; color: #8b8b95; font-variant-numeric: tabular-nums; }
+  .nav-item .new {
+    margin-left: auto; padding: 1px 6px; border-radius: 999px;
+    background: #3b82f6; color: #fff; font-size: 9.5px; font-weight: 700; line-height: 1.35;
+  }
+  .rail-spacer { flex: 1; min-height: 12px; }
+  .pane { flex: 1; min-width: 0; padding: 14px 8px 0; background: #18181b; }
+  .ghost { height: 6px; border-radius: 3px; background: rgba(255,255,255,.06); margin-bottom: 8px; }
+  .ghost.w70 { width: 72%; } .ghost.w48 { width: 46%; } .ghost.w58 { width: 58%; } .ghost.w64 { width: 66%; } .ghost.w44 { width: 42%; }
+  .ghost-card { height: 30px; border-radius: 5px; background: rgba(255,255,255,.035); margin: 11px 0 12px; }
+
+  /* ---------- direction A card ---------- */
+  .dcard {
+    width: 200px; flex: none;
+    border-radius: 12px; padding: 10px 12px 12px;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(180deg, #222226 0%, #1d1d21 100%);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--shadow), var(--inset);
+    color: var(--text);
+  }
+  .light .dcard { background: var(--card); }
+  .a-head { height: 24px; display: flex; align-items: center; justify-content: space-between; }
+  .a-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .a-label .ic { font-size: 14px; color: var(--coin-icon); }
+  .icon-btn {
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px;
+    display: grid; place-items: center;
+    background: transparent; color: var(--faint); cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--refresh-hover); color: var(--text); }
+  .icon-btn .ic { font-size: 14px; }
+  .a-grid { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 6px; }
+  .a-cell { min-width: 0; }
+  .a-cell + .a-cell { border-left: 1px solid var(--line); padding-left: 10px; }
+  .a-num { font-size: 20px; line-height: 1.15; font-weight: 650; letter-spacing: -.01em; color: var(--text); white-space: nowrap; }
+  .a-unit { margin-top: 4px; display: flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 1; color: var(--muted); }
+  .dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.gold { background: var(--gold); }
+  .dot.silver { background: var(--silver); }
+  .dot.copper { background: var(--copper); }
+  .a-div { height: 1px; background: var(--line); margin: 10px 0 8px; }
+  .a-foot { min-height: 26px; display: flex; align-items: center; gap: 6px; }
+  .a-foot .status-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; margin: 0 2px; }
+  .a-foot .status-dot.ok { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.16); }
+  .a-foot .status-dot.warn { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+  .a-state { font-size: 12px; font-weight: 600; }
+  .a-state.ok { color: var(--green); }
+  .a-state.warn { color: var(--amber); }
+  .a-streak { font-size: 11.5px; color: var(--muted); margin-left: 1px; white-space: nowrap; }
+  .sp { flex: 1; }
+  .btn-primary {
+    height: 26px; padding: 0 14px; border: 0; border-radius: 7px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    background: var(--accent); color: #fff;
+    font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 4px 10px rgba(59,130,246,.28);
+    cursor: pointer;
+  }
+  .btn-primary.wide { width: 100%; height: 30px; }
+  .a-signedout .a-num { color: var(--faint); font-weight: 500; }
+  .a-signedout .a-foot { margin-top: 2px; }
+  .a-signedout .a-div { display: none; }
+
+  /* ---------- detail panel ---------- */
+  .zoom-panel {
+    flex: none; height: 404px; border-radius: 16px;
+    background: var(--rail);
+    border: 1px solid rgba(255,255,255,.06);
+    display: grid; place-items: center;
+    position: relative;
+  }
+  .light .zoom-panel { border-color: var(--card-border); }
+  .zoom { zoom: 2; }
+  .zoom-note {
+    position: absolute; left: 18px; bottom: 14px;
+    font-size: 11px; color: rgba(255,255,255,.36); letter-spacing: .01em;
+  }
+  .notes { margin-top: 16px; display: grid; gap: 8px; }
+  .note { display: flex; gap: 12px; font-size: 12.5px; line-height: 1.65; }
+  .note b { flex: none; width: 30px; font-weight: 600; color: #d4d4d8; }
+  .note span { color: #8f8f9a; }
+
+  /* ---------- states column ---------- */
+  .swatch { width: 220px; padding: 10px; border-radius: 12px; background: var(--rail); }
+  .state-group + .state-group { margin-top: 15px; }
+  .col-sub { font-size: 12px; color: #9a9aa5; margin: 0 0 7px 2px; }
+
+  /* ---------- footer ---------- */
+  .foot {
+    flex: none; padding-top: 11px; margin-top: 12px;
+    border-top: 1px solid rgba(255,255,255,.06);
+    display: flex; justify-content: space-between; gap: 24px;
+    font-size: 12px; color: #7e7e89;
+  }
+  .foot b { font-weight: 500; color: #a1a1aa; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v5c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 11v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-nodes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-topics" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></symbol>
+</svg>
+
+<div class="board">
+  <header class="head">
+    <div>
+      <div class="kicker">V2EX 客户端 · 侧栏每日签到卡重设计</div>
+      <h1>方向 A · 余额三栏，状态让位 <em>／ 克制的信息秩序</em></h1>
+    </div>
+    <p class="lede">余额先被看见：金币、银币、铜币各占一栏，签到状态收成底部一行。已签到时只留右上角刷新，未签到才出现唯一的蓝色主按钮。</p>
+  </header>
+
+  <main class="stage">
+    <!-- 1. in-app context -->
+    <section class="ctx-col">
+      <div class="col-label">在侧栏中的实际位置 · 1×</div>
+      <div class="win theme dark">
+        <div class="win-bar">
+          <div class="logo">V</div><b>V2EX</b><span class="crumb">节点列表 › 热门主题</span>
+        </div>
+        <div class="win-body">
+          <aside class="rail">
+            <div class="nav-head"><span>浏览</span><svg class="ic"><use href="#i-panel"/></svg></div>
+            <div class="nav-item active"><svg class="ic"><use href="#i-nodes"/></svg><span>节点列表</span><span class="cnt">1,385</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-trend"/></svg><span>热议主题</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-history"/></svg><span>浏览记录</span><span class="cnt">47</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-star"/></svg><span>收藏节点</span><span class="cnt">2</span></div>
+            <div class="nav-sec">消息</div>
+            <div class="nav-item"><svg class="ic"><use href="#i-bell"/></svg><span>消息通知</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-bookmark"/></svg><span>订阅主题</span><span class="cnt">3</span></div>
+            <div class="nav-sec">账号</div>
+            <div class="nav-item"><svg class="ic"><use href="#i-user"/></svg><span>我的资料</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-topics"/></svg><span>我的主题</span></div>
+            <div class="nav-item"><svg class="ic"><use href="#i-gear"/></svg><span>系统设置</span><span class="new">新</span></div>
+            <div class="rail-spacer"></div>
+
+            <div class="dcard a">
+              <div class="a-head">
+                <span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span>
+                <button class="icon-btn" title="刷新余额与签到状态" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+              </div>
+              <div class="a-grid">
+                <div class="a-cell"><div class="a-num">1</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+                <div class="a-cell"><div class="a-num">61</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+                <div class="a-cell"><div class="a-num">41</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+              </div>
+              <div class="a-div"></div>
+              <div class="a-foot">
+                <i class="status-dot ok"></i><span class="a-state ok">已签到</span><span class="a-streak">连续 831 天</span>
+              </div>
+            </div>
+          </aside>
+          <div class="pane">
+            <div class="ghost w70"></div><div class="ghost w48"></div><div class="ghost w58"></div>
+            <div class="ghost-card"></div>
+            <div class="ghost w64"></div><div class="ghost w44"></div>
+            <div class="ghost-card"></div>
+            <div class="ghost w70"></div><div class="ghost w48"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. zoomed detail -->
+    <section class="detail-col">
+      <div class="col-label">卡片细节 · 2×（背景为侧栏真实底色）</div>
+      <div class="zoom-panel theme dark">
+        <div class="zoom">
+          <div class="dcard a">
+            <div class="a-head">
+              <span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span>
+              <button class="icon-btn" title="刷新余额与签到状态" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="a-grid">
+              <div class="a-cell"><div class="a-num">1</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+              <div class="a-cell"><div class="a-num">61</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+              <div class="a-cell"><div class="a-num">41</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+            </div>
+            <div class="a-div"></div>
+            <div class="a-foot">
+              <i class="status-dot ok"></i><span class="a-state ok">已签到</span><span class="a-streak">连续 831 天</span>
+            </div>
+          </div>
+        </div>
+        <span class="zoom-note">200 DIP 宽 · 圆角 12 · 发丝边 1px</span>
+      </div>
+      <div class="notes">
+        <div class="note"><b>层级</b><span>三栏 20px 数字是主角；标签 12px、单位 11.5px 退成辅助。</span></div>
+        <div class="note"><b>状态</b><span>绿点、已签到、连续 831 天收成一行；未签到才换成琥珀色并出现主按钮。</span></div>
+        <div class="note"><b>动作</b><span>已签到时只剩右上角 24px 刷新图标，不再和「签到」按钮互相抢。</span></div>
+      </div>
+    </section>
+
+    <!-- 3. other states + light -->
+    <section class="states-col">
+      <div class="col-label">其他状态与浅色适配 · 1×</div>
+
+      <div class="state-group">
+        <div class="col-sub">未签到 · 出现唯一主按钮</div>
+        <div class="swatch theme dark">
+          <div class="dcard a">
+            <div class="a-head">
+              <span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span>
+              <button class="icon-btn" title="刷新余额与签到状态" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="a-grid">
+              <div class="a-cell"><div class="a-num">1</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+              <div class="a-cell"><div class="a-num">61</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+              <div class="a-cell"><div class="a-num">41</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+            </div>
+            <div class="a-div"></div>
+            <div class="a-foot">
+              <i class="status-dot warn"></i><span class="a-state warn">未签到</span><span class="sp"></span>
+              <button class="btn-primary">签到</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="state-group">
+        <div class="col-sub">未登录</div>
+        <div class="swatch theme dark">
+          <div class="dcard a a-signedout">
+            <div class="a-head">
+              <span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span>
+            </div>
+            <div class="a-grid">
+              <div class="a-cell"><div class="a-num">—</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+              <div class="a-cell"><div class="a-num">—</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+              <div class="a-cell"><div class="a-num">—</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+            </div>
+            <div class="a-foot" style="margin-top:10px">
+              <button class="btn-primary wide">网页登录</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="state-group">
+        <div class="col-sub">浅色主题 · 已签到</div>
+        <div class="swatch theme light">
+          <div class="dcard a">
+            <div class="a-head">
+              <span class="a-label"><svg class="ic"><use href="#i-coin"/></svg>金币余额</span>
+              <button class="icon-btn" title="刷新余额与签到状态" aria-label="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="a-grid">
+              <div class="a-cell"><div class="a-num">1</div><div class="a-unit"><i class="dot gold"></i>金币</div></div>
+              <div class="a-cell"><div class="a-num">61</div><div class="a-unit"><i class="dot silver"></i>银币</div></div>
+              <div class="a-cell"><div class="a-num">41</div><div class="a-unit"><i class="dot copper"></i>铜币</div></div>
+            </div>
+            <div class="a-div"></div>
+            <div class="a-foot">
+              <i class="status-dot ok"></i><span class="a-state ok">已签到</span><span class="a-streak">连续 831 天</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span><b>form 来自内容：</b>金币、银币、铜币是三种并行的资产，并排三栏比一串带分隔点的文字更快被扫读。</span>
+    <span>真实字段示例 · 1 金币 · 61 银币 · 41 铜币 · 已连续签到 831 天</span>
+  </footer>
+</div>
+</body>
+</html>

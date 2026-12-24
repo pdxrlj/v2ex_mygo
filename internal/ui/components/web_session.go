@@ -538,6 +538,8 @@ func (v *View) refreshWebStatus(proxy string) {
 	v.webBalanceRequested = true
 	epoch := v.webEpoch
 	v.webMu.Unlock()
+	// Redraw at once so the refresh control can show that work has started.
+	v.invalidate()
 
 	if cookie == "" {
 		v.finishWeb("", "请先完成网页登录", false)
