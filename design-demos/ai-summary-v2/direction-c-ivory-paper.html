@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 总结 v2 方向 C · 页边研判（C3 配色：象牙纸面 + 墨褐金 · 亮色主题）</title>
+<!--
+  方向 C：最佳设计师 Edward Tufte（断言—证据、页边注、高数据墨水比）→ 页边研判 · 编辑手札。
+  假设：
+  - 桌面客户端深色主题里的暖墨弹窗，目标 780×680；按住顶部标题栏任意位置（含中间空白）拖动，双击复位；标题栏不显示模型名。
+  - 左侧主栏是「整理对话」的正文式阅读（衬线结论 + 主题摘要 + 评论要点），
+    右侧 270px 是「AI 观点」页边注（衬线立场、headline、body、三条编号依据、反面条件），
+    中间只隔一根 1px 发丝线，不套圆角卡片。
+  - 窄窗口时主栏与边注拆开重排：标题 → 先看结论 → AI 观点 → 主题摘要 → 评论要点。
+  - 文案全为标注的原型示例文本；正式实现主栏正文用系统无衬线、断言与边注用 Noto Serif SC / 宋体回退。
+  - 配色变体 C3（已选定为亮色主题）：象牙纸面 #f3eee2 + 墨褐金 #875a15（浅色纸面版），深色应用里的一张纸。
+-->
+<style>
+  :root {
+    --modal-safe-top: 0px;
+    --bg: #2b1c0a;
+    --surface: #3b2811;
+    --surface-2: #392610;
+    --hair: rgba(244, 230, 206, .15);
+    --hair-soft: rgba(244, 230, 206, .10);
+    --border: rgba(244, 230, 206, .22);
+    --text: #f6f0e4;
+    --body: #d8cebb;
+    --muted: #c2b7a3;
+    --gold: #e7b961;
+    --gold-soft: #c9a35e;
+    --blue: #9cc4f8;
+    --sans: "Microsoft YaHei UI", "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    --serif: "Noto Serif SC", "Source Han Serif SC", "SimSun", "Songti SC", serif;
+    --cond: "Bahnschrift", "Microsoft YaHei UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  button { font-family: inherit; }
+
+  /* ---------- dimmed topic window behind the modal ---------- */
+  .app { position: fixed; inset: 0; z-index: 1; background: #2c1c0a; color: #d8d0c2; display: flex; flex-direction: column; }
+  .app-top { height: 54px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 26px; border-bottom: 1px solid rgba(244,230,206,.08); font-size: 13px; }
+  .app-logo { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: #3b82f6; color: #fff; font-weight: 800; font-size: 14px; }
+  .app-name { font-weight: 700; color: #f0f0f2; }
+  .app-crumb { color: #a0a0ac; margin-left: 8px; }
+  .app-crumb b { color: #dcdce2; font-weight: 600; }
+  .app-top-actions { margin-left: auto; display: flex; gap: 18px; color: #a0a0ac; font-size: 14px; }
+  .app-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.12fr 1fr; padding: 34px 46px 0; }
+  .app-post { padding-right: 42px; min-width: 0; }
+  .ghost-title { margin: 0 0 16px; font-size: 32px; line-height: 1.3; font-weight: 800; letter-spacing: -.015em; color: #f0e8d9; }
+  .ghost-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 12.5px; color: #b9ae9b; }
+  .ghost-avatar { width: 34px; height: 34px; border-radius: 50%; background: #5f5140; flex: none; }
+  .ghost-meta b { display: block; color: #e4dac8; font-weight: 650; font-size: 13px; }
+  .ghost-text { margin: 0 0 15px; font-size: 15px; line-height: 1.8; color: #c7bca8; max-width: 600px; }
+  .ghost-replybox { margin-top: 24px; height: 132px; border-radius: 12px; border: 1px solid rgba(244,230,206,.09); background: rgba(255,240,220,.03); padding: 14px 16px; color: #b3a892; font-size: 13px; display: flex; flex-direction: column; justify-content: space-between; }
+  .ghost-replybox span:first-child { align-self: flex-start; }
+  .ghost-replybox span:last-child { align-self: flex-end; background: rgba(231,185,97,.24); color: #f1e2c4; font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 8px; }
+  .app-replies { border-left: 1px solid rgba(244,230,206,.08); padding-left: 34px; min-width: 0; }
+  .ghost-replies-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 22px; }
+  .ghost-replies-head b { font-size: 15px; color: #ece3d2; }
+  .ghost-replies-head span { font-size: 12.5px; color: #b3a892; }
+  .ghost-reply { display: flex; gap: 12px; padding: 13px 0; border-bottom: 1px solid rgba(244,230,206,.06); }
+  .ghost-reply .ga { width: 28px; height: 28px; border-radius: 50%; background: #56483a; flex: none; margin-top: 2px; }
+  .ghost-reply .gb { flex: 1; min-width: 0; }
+  .ghost-reply .gr-head { display: flex; justify-content: space-between; font-size: 12px; color: #b3a892; margin-bottom: 6px; }
+  .ghost-reply .gr-head b { color: #e0d6c4; font-size: 13px; font-weight: 650; }
+  .ghost-reply p { margin: 0; font-size: 14px; line-height: 1.6; color: #c7bca8; }
+  .scrim { position: fixed; inset: 0; z-index: 10; background: rgba(14, 8, 2, .66); -webkit-backdrop-filter: blur(2.5px) saturate(.82); backdrop-filter: blur(2.5px) saturate(.82); }
+
+  /* ---------- demo bar ---------- */
+  .demo-bar {
+    position: fixed; z-index: 40; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 3px; padding: 4px 5px 4px 12px; border-radius: 999px;
+    background: rgba(20, 20, 24, .92); border: 1px solid rgba(255,255,255,.14);
+    box-shadow: 0 10px 28px rgba(0,0,0,.36); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    font-size: 12.5px; white-space: nowrap;
+  }
+  .demo-bar .demo-label { color: #b4b4c0; font-weight: 650; padding-right: 8px; }
+  .demo-bar a { color: #c7c7d2; text-decoration: none; padding: 6px 10px; border-radius: 999px; transition: background .15s, color .15s; }
+  .demo-bar a:hover { background: rgba(255,255,255,.09); color: #fff; }
+  .demo-bar a.active { background: #f4f4f5; color: #18181b; font-weight: 700; }
+
+  /* ---------- draggable modal ---------- */
+  .modal-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+  .modal {
+    position: fixed; left: 0; top: 0; width: 780px; height: 680px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px);
+    pointer-events: auto; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 32px 88px rgba(0, 0, 0, .66), 0 4px 14px rgba(0, 0, 0, .42);
+    will-change: transform;
+  }
+  .modal.dragging { box-shadow: 0 44px 112px rgba(0, 0, 0, .74), 0 6px 18px rgba(0, 0, 0, .5); border-color: rgba(244, 230, 206, .34); }
+
+  /* header = drag handle */
+  .win-head {
+    height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 17px;
+    background: #392610; border-bottom: 1px solid var(--hair); cursor: grab; user-select: none; touch-action: none;
+  }
+  .modal.dragging .win-head { cursor: grabbing; }
+  .grip { display: grid; grid-template-columns: repeat(2, 3px); gap: 3px; flex: none; }
+  .grip i { width: 3px; height: 3px; border-radius: 50%; background: #b09c7e; }
+  .brand { display: inline-flex; align-items: center; gap: 7px; font-family: var(--serif); font-size: 16px; font-weight: 700; letter-spacing: .04em; color: var(--text); }
+  .brand svg { width: 15px; height: 15px; color: var(--gold); flex: none; }
+  .drag-hint { margin-left: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .drag-hint i { font-style: normal; color: #b3a58d; margin-left: 6px; }
+  .icon-btn {
+    width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 0; border-radius: 6px;
+    background: transparent; color: #d2c6b0; cursor: pointer; transition: background .15s, color .15s;
+  }
+  .icon-btn:hover { background: rgba(244,230,206,.1); color: #fff; }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  /* two-column body: main reading + margin essay */
+  .body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 270px; }
+  .main { min-width: 0; min-height: 0; overflow-y: auto; padding: 15px 24px 12px 28px; scrollbar-width: thin; scrollbar-color: rgba(244,230,206,.2) transparent; }
+  .main::-webkit-scrollbar { width: 7px; }
+  .main::-webkit-scrollbar-thumb { background: rgba(244,230,206,.18); border-radius: 8px; }
+
+  .ctx h2 { margin: 0; font-family: var(--serif); font-size: 22px; line-height: 1.3; font-weight: 700; letter-spacing: .01em; color: var(--text); }
+  .ctx-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; margin-top: 5px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+  .ctx-meta .sep { width: 3px; height: 3px; border-radius: 50%; background: #a08e72; flex: none; }
+
+  .verdict-block { margin-top: 12px; }
+  .eyebrow { display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 750; letter-spacing: .14em; color: var(--gold); }
+  .eyebrow::after { content: ""; flex: 1; height: 1px; background: rgba(231, 185, 97, .36); }
+  .verdict { margin: 7px 0 0; font-family: var(--serif); font-size: 31px; line-height: 1.34; font-weight: 700; letter-spacing: .005em; color: #f8f2e6; }
+  .verdict em { font-style: normal; color: var(--gold); border-bottom: 2px solid rgba(231, 185, 97, .6); padding-bottom: 2px; }
+  .verdict-detail { margin: 5px 0 0; font-size: 15px; line-height: 1.65; color: #d8cebb; }
+  .verdict-detail .u { color: var(--blue); border-bottom: 1px solid rgba(156, 196, 248, .45); padding-bottom: 1px; }
+
+  .sec { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hair); }
+  .sec-head { display: flex; align-items: baseline; gap: 8px; }
+  .sec-no { font-family: var(--cond); font-size: 12.5px; font-weight: 700; letter-spacing: .09em; color: var(--gold); }
+  .sec-title { margin: 0; font-family: var(--serif); font-size: 16.5px; font-weight: 700; letter-spacing: .03em; color: var(--text); }
+  .sec-note { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .toggle-btn {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 5px; border: 0; border-radius: 4px;
+    background: transparent; color: #d0c4ae; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    transition: background .15s, color .15s;
+  }
+  .toggle-btn:hover { background: rgba(244,230,206,.09); color: #fff; }
+  .toggle-btn svg { width: 13px; height: 13px; transition: transform .18s ease; }
+  .modal.lean .toggle-btn svg { transform: rotate(90deg); }
+
+  .notes { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
+  .note { display: grid; grid-template-columns: 44px 1fr; gap: 6px; margin: 0; font-size: 14.5px; line-height: 1.64; color: var(--body); }
+  .note .lead { font-family: var(--serif); font-size: 14.5px; font-weight: 700; color: var(--gold); white-space: nowrap; }
+  .note .kw-gold { color: var(--gold); font-weight: 650; }
+  .note .kw-blue { color: var(--blue); font-weight: 600; }
+
+  .comment-list { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
+  .c-item { display: grid; grid-template-columns: 15px 1fr; gap: 6px; margin: 0; font-size: 14.5px; line-height: 1.64; color: var(--body); }
+  .c-item .dash { color: rgba(231, 185, 97, .82); font-weight: 700; }
+  .c-item b { color: var(--text); font-weight: 700; }
+  .modal.lean .comment-list { display: none; }
+  .comments-empty { display: none; margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
+  .modal.lean .comments-empty { display: block; }
+
+  /* right margin column = AI 观点 */
+  .margin { min-width: 0; min-height: 0; overflow-y: auto; background: #3b2811; border-left: 1px solid var(--hair); scrollbar-width: thin; scrollbar-color: rgba(244,230,206,.2) transparent; }
+  .margin::-webkit-scrollbar { width: 7px; }
+  .margin::-webkit-scrollbar-thumb { background: rgba(244,230,206,.18); border-radius: 8px; }
+  .margin-inner {
+    min-height: 100%; display: flex; flex-direction: column; padding: 16px 20px 15px 20px;
+    background: linear-gradient(180deg, rgba(231, 185, 97, .09) 0%, rgba(231, 185, 97, .025) 38%, rgba(231, 185, 97, 0) 72%);
+  }
+  .margin-label { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 750; letter-spacing: .12em; color: var(--gold); white-space: nowrap; }
+  .margin-label::before { content: ""; width: 7px; height: 7px; background: var(--gold); flex: none; }
+  .margin-note { margin: 7px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .stance { margin-top: 9px; font-family: var(--serif); font-size: 34px; line-height: 1.24; font-weight: 700; letter-spacing: .02em; color: #f8f2e6; }
+  .stance span { display: inline-block; border-bottom: 2px solid rgba(231, 185, 97, .62); padding-bottom: 1px; margin-bottom: 4px; }
+  .m-headline { margin: 8px 0 0; font-size: 16.5px; line-height: 1.45; font-weight: 700; color: #f8f2e6; text-wrap: balance; }
+  .m-body { margin: 6px 0 0; font-size: 14px; line-height: 1.66; color: #d8cebb; }
+  .m-points { margin-top: 10px; border-top: 1px solid var(--hair); }
+  .m-point { display: grid; grid-template-columns: 16px 1fr; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--hair-soft); font-size: 14px; line-height: 1.56; color: #ded4c2; }
+  .m-point .n { font-family: var(--cond); font-size: 12.5px; font-weight: 700; color: var(--gold); padding-top: 2px; }
+  .m-point b { color: var(--text); font-weight: 700; }
+  .m-point .basis { color: var(--muted); font-size: 12.5px; white-space: nowrap; margin-left: 2px; }
+  .m-counter { margin-top: auto; padding-top: 10px; border-top: 1px solid rgba(231, 185, 97, .36); }
+  .m-counter b { display: block; font-size: 12.5px; font-weight: 750; letter-spacing: .08em; color: var(--gold); margin-bottom: 4px; }
+  .m-counter p { margin: 0; font-size: 14px; line-height: 1.58; color: #d8cebb; }
+
+  /* footer */
+  .win-foot { height: 52px; flex: none; padding: 0 16px 0 28px; display: flex; align-items: center; gap: 12px; background: #37240f; border-top: 1px solid var(--hair); }
+  .disclaimer { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); }
+  .foot-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+  .btn {
+    height: 32px; padding: 0 13px; border-radius: 5px; border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, color .15s, opacity .15s;
+  }
+  .btn svg { width: 13px; height: 13px; }
+  .btn.ghost { background: transparent; border-color: rgba(244, 230, 206, .25); color: #e3d8c4; }
+  .btn.ghost:hover { background: rgba(244, 230, 206, .09); border-color: rgba(244, 230, 206, .38); color: #fff; }
+  .btn.primary { background: #f0e6d2; border-color: #f0e6d2; color: #2b1c0a; }
+  .btn.primary:hover { background: #fff8e8; border-color: #fff8e8; }
+  .btn:disabled { opacity: .5; cursor: default; }
+
+  /* loading veil over both columns */
+  .loading-veil { position: absolute; inset: 0; z-index: 5; display: none; place-items: center; background: rgba(43, 28, 10, .86); }
+  .modal.is-loading .loading-veil { display: grid; }
+  .modal.is-loading .main, .modal.is-loading .margin { opacity: .22; pointer-events: none; }
+  .loading-box { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; color: #f0e7d6; }
+  .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(244,230,206,.22); border-top-color: var(--gold); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .reopen {
+    position: fixed; z-index: 25; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    height: 40px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--border);
+    background: #3e2a13; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 16px 44px rgba(0,0,0,.5);
+  }
+  .reopen:hover { background: #4a3419; }
+  .reopen[hidden], .modal-layer[hidden] { display: none; }
+
+  /* narrow window fallback: title → 结论 → AI 观点 → 主题摘要 → 评论要点 */
+  @media (max-width: 900px) {
+    .app-cols { grid-template-columns: 1fr; padding: 26px 24px 0; }
+    .app-replies { display: none; }
+    .ghost-title { font-size: 25px; }
+  }
+  @media (max-width: 700px) {
+    :root { --modal-safe-top: 56px; }
+    .demo-bar .demo-label { display: none; }
+    .demo-bar a { padding: 6px 8px; }
+    .modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px); height: calc(100vh - 16px - var(--modal-safe-top)); max-height: calc(100vh - 16px - var(--modal-safe-top)); }
+    .icon-btn { margin-left: auto; }
+    .drag-hint { display: none; }
+    .body { display: flex; flex-direction: column; overflow-y: auto; }
+    .main, .margin { display: contents; }
+    .ctx { order: 1; padding: 13px 16px 0; flex: none; }
+    .verdict-block { order: 2; margin: 10px 16px 0; flex: none; }
+    .margin-inner { order: 3; min-height: 0; margin-top: 12px; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); padding: 13px 16px 15px; flex: none; }
+    .sec-topic { order: 4; margin: 0 16px; padding-top: 11px; border-top: 0; flex: none; }
+    .sec-comments { order: 5; margin: 11px 16px 0; padding: 10px 0 14px; flex: none; }
+    .m-counter { margin-top: 10px; }
+    .win-foot { height: auto; padding: 9px 16px; flex-wrap: wrap; row-gap: 8px; }
+    .disclaimer { flex-basis: 100%; }
+  }
+
+  /* ===== palette variant C3：象牙纸面 + 墨褐金（浅色纸面版） ===== */
+  :root {
+    --bg: #f3eee2; --surface: #eae4d5; --surface-2: #ede7d9;
+    --hair: rgba(58, 47, 32, .16); --hair-soft: rgba(58, 47, 32, .10); --border: rgba(58, 47, 32, .26);
+    --text: #241e16; --body: #3a3227; --muted: #5f5748;
+    --gold: #875a15; --gold-soft: #9d7233; --blue: #2456b8;
+  }
+  .app { background: #18181b; color: #cfcfd6; }
+  .app-cols { display: block; padding: 0; position: relative; }
+  .app-post { position: absolute; left: 30px; top: 26px; width: 272px; padding-right: 0; }
+  .app-replies { position: absolute; right: 30px; top: 26px; width: 280px; padding-left: 22px; }
+  .app-top { border-bottom-color: rgba(255,255,255,.07); }
+  .app-name { color: #f0f0f2; }
+  .app-crumb, .app-top-actions { color: #a0a0ac; }
+  .app-crumb b { color: #dcdce2; }
+  .ghost-title { color: #e9e9ec; }
+  .ghost-meta { color: #a0a0ac; }
+  .ghost-avatar { background: #55555f; }
+  .ghost-meta b { color: #d4d4da; }
+  .ghost-text { color: #b8b8c2; }
+  .ghost-replybox { border-color: rgba(255,255,255,.08); background: rgba(255,255,255,.025); color: #9a9aa5; }
+  .ghost-replybox span:last-child { background: rgba(59,130,246,.32); color: #dbe8fb; }
+  .app-replies { border-left-color: rgba(255,255,255,.07); }
+  .ghost-replies-head b { color: #e1e1e6; }
+  .ghost-replies-head span, .ghost-reply .gr-head { color: #9a9aa5; }
+  .ghost-reply { border-bottom-color: rgba(255,255,255,.055); }
+  .ghost-reply .ga { background: #4b4b55; }
+  .ghost-reply .gr-head b { color: #d6d6dc; }
+  .ghost-reply p { color: #b8b8c2; }
+  .scrim { background: rgba(10, 9, 7, .62); }
+  .modal.dragging { border-color: rgba(58,47,32,.44); }
+  .win-head { background: #e9e3d4; }
+  .win-foot { background: #e8e2d2; }
+  .grip i { background: #8d8373; }
+  .drag-hint i { color: #675e4e; }
+  .icon-btn { color: #4e4638; }
+  .icon-btn:hover { background: rgba(58,47,32,.09); color: #1a150e; }
+  .main, .margin { scrollbar-color: rgba(58,47,32,.25) transparent; }
+  .main::-webkit-scrollbar-thumb, .margin::-webkit-scrollbar-thumb { background: rgba(58,47,32,.22); }
+  .ctx-meta .sep { background: #a69b88; }
+  .eyebrow::after { background: rgba(135,90,21,.36); }
+  .verdict { color: #221c14; }
+  .verdict em { border-bottom-color: rgba(135,90,21,.58); }
+  .verdict-detail { color: #3a3227; }
+  .verdict-detail .u { border-bottom-color: rgba(36,86,184,.45); }
+  .toggle-btn { color: #4a4234; }
+  .toggle-btn:hover { background: rgba(58,47,32,.08); color: #1a150e; }
+  .c-item .dash { color: rgba(135,90,21,.82); }
+  .margin { background: #ece6d7; }
+  .margin-inner { background: linear-gradient(180deg, rgba(135,90,21,.075) 0%, rgba(135,90,21,.02) 38%, rgba(135,90,21,0) 72%); }
+  .stance { color: #221c14; }
+  .stance span { border-bottom-color: rgba(135,90,21,.62); }
+  .m-headline { color: #221c14; }
+  .m-body, .m-counter p { color: #3a3227; }
+  .m-point { color: #332c22; }
+  .m-counter { border-top-color: rgba(135,90,21,.36); }
+  .btn.ghost { border-color: rgba(58,47,32,.28); color: #3a3227; }
+  .btn.ghost:hover { background: rgba(58,47,32,.08); border-color: rgba(58,47,32,.42); color: #1a150e; }
+  .btn.primary { background: #241e16; border-color: #241e16; color: #f6f2e8; }
+  .btn.primary:hover { background: #3a3227; border-color: #3a3227; }
+  .loading-veil { background: rgba(243, 238, 226, .88); }
+  .loading-box { color: #2a241b; }
+  .spinner { border-color: rgba(58,47,32,.2); border-top-color: var(--gold); }
+  .reopen { background: #f3eee2; border-color: rgba(58,47,32,.28); color: #241e16; }
+  .reopen:hover { background: #fffaf0; }
+</style>
+</head>
+<body>
+  <div class="app" aria-hidden="true">
+    <div class="app-top">
+      <div class="app-logo">V</div>
+      <span class="app-name">V2EX</span>
+      <span class="app-crumb">全部节点 › 职场话题 › <b>主题详情 #1264803</b></span>
+      <div class="app-top-actions"><span>←</span><span>☀</span><span>—</span><span>□</span><span>×</span></div>
+    </div>
+    <div class="app-cols">
+      <article class="app-post">
+        <h1 class="ghost-title">工作困境，该何去何从(二)</h1>
+        <div class="ghost-meta">
+          <span class="ghost-avatar"></span>
+          <div><b>楼主</b><span>2026-12-18 09:42</span></div>
+          <span style="margin-left:8px">职场话题</span><span>87 回复</span>
+        </div>
+        <p class="ghost-text">在现在这家公司待了五年，业务稳定、同事也好相处，但薪资和成长空间都基本看到头了。最近拿到一个创业公司的机会，涨薪不少，只是加班强度、业务前景和稳定性都还是未知数。</p>
+        <p class="ghost-text">家里有房贷，孩子明年上小学。和爱人商量了几个晚上也没得出结论。如果是你，会怎么选？</p>
+        <p class="ghost-text">补充：新公司给了两周考虑时间，下周五之前要答复。</p>
+        <div class="ghost-replybox">
+          <span style="display:block">写下你的回复… 支持 Markdown</span>
+          <span>发表评论</span>
+        </div>
+      </article>
+      <aside class="app-replies">
+        <div class="ghost-replies-head"><b>全部回复（87）</b><span>已加载 40 条</span></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #1</b><span>1 天前</span></div><p>先别裸辞，骑驴找马。去面几家看看自己到底值多少钱，再决定要不要接这个 offer。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #2</b><span>1 天前</span></div><p>有房贷有孩子，先算家庭现金流，至少留够 6 到 12 个月生活费再谈变化。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #3</b><span>1 天前</span></div><p>30 岁以后机会窗口确实在收窄，但冲动跳进创业公司风险也大，先问清融资和期权。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #4</b><span>22 小时前</span></div><p>我当年就是裸辞，休了两个月整个人都松了，不过那时候没有房贷。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #5</b><span>21 小时前</span></div><p>别只看涨薪数字，问清楚真实加班情况，还有期权到底怎么兑现。</p></div></div>
+      </aside>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <nav class="demo-bar" aria-label="原型方向切换">
+    <span class="demo-label">配色</span>
+    <a href="direction-c-marginalia.html">原版 暖棕墨</a>
+    <a href="direction-c-pine-gold.html">C1 松烟墨绿</a>
+    <a href="direction-c-charcoal-vermilion.html">C2 炭墨朱砂（暗色）</a>
+    <a class="active" href="direction-c-ivory-paper.html">C3 象牙纸面（亮色）</a>
+    <a href="thumbs.html">六格缩略图</a>
+  </nav>
+
+  <div class="modal-layer" id="modalLayer">
+    <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+      <!-- drag handle: the whole header (including the blank middle) drags; buttons are excluded -->
+      <header class="win-head" id="dragHandle" title="按住标题栏拖动，双击回到屏幕中央">
+        <span class="grip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="brand" id="aiTitle">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l1.9 5.5c.2.6.7 1.1 1.3 1.3l5.5 1.9-5.5 1.9c-.6.2-1.1.7-1.3 1.3L12 20l-1.9-5.5c-.2-.6-.7-1.1-1.3-1.3L3.3 11.3l5.5-1.9c.6-.2 1.1-.7 1.3-1.3L12 2.6z"/><path d="M19.2 16.4l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6.6-1.7z"/></svg>
+          AI 总结
+        </span>
+        <span class="drag-hint">按住标题栏拖动<i>双击复位</i></span>
+        <button class="icon-btn" id="closeIcon" type="button" aria-label="关闭 AI 总结">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="body">
+        <!-- main reading column -->
+        <main class="main">
+          <div class="ctx">
+            <h2>工作困境，该何去何从(二)</h2>
+            <div class="ctx-meta">
+              <span>职场话题</span><span class="sep"></span><span>已加载 40 条评论</span><span class="sep"></span><span>原型示例文本，不代表原帖事实</span>
+            </div>
+          </div>
+
+          <section class="verdict-block" aria-label="先看结论">
+            <div class="eyebrow">先看结论</div>
+            <h3 class="verdict">先面试试水，<em>别裸辞</em></h3>
+            <p class="verdict-detail">用<span class="u">真实 offer</span>判断去留，再决定要不要离开。</p>
+          </section>
+
+          <section class="sec sec-topic" aria-label="主题摘要">
+            <div class="sec-head"><span class="sec-no">01</span><h3 class="sec-title">主题摘要</h3><span class="sec-note">来自正文与补充</span></div>
+            <div class="notes">
+              <p class="note"><span class="lead">现状</span><span>工作多年，稳定但见顶，薪资和成长空间都很难再往上走。</span></p>
+              <p class="note"><span class="lead">变量</span><span>创业公司的机会<span class="kw-gold">涨薪可观</span>，但加班强度、业务前景和稳定性都还是未知数。</span></p>
+              <p class="note"><span class="lead">约束</span><span>家庭责任与房贷压力摆在眼前，不能只看个人意愿。</span></p>
+            </div>
+          </section>
+
+          <section class="sec sec-comments" aria-label="评论要点">
+            <div class="sec-head">
+              <span class="sec-no">02</span><h3 class="sec-title">评论要点</h3>
+              <button class="toggle-btn" id="toggleComments" type="button" aria-expanded="true" aria-label="收起评论要点">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                <span id="toggleText">收起评论要点</span>
+              </button>
+            </div>
+            <div class="comment-list">
+              <p class="c-item"><span class="dash">—</span><span><b>先面试，别裸辞：</b>先更新简历、出去聊几家，用<span class="kw-blue">真实 offer</span>判断自己的市场价值。</span></p>
+              <p class="c-item"><span class="dash">—</span><span><b>底线：</b>先算清家庭现金流，至少备足 <span class="kw-gold">6–12 个月</span>生活费，再谈变化。</span></p>
+              <p class="c-item"><span class="dash">—</span><span><b>时机之争：</b>30 岁后窗口收窄该趁早冲，还是稳住主业同步跑副业？两派各执一词。</span></p>
+              <p class="c-item"><span class="dash">—</span><span><b>提醒：</b>问清融资、期权兑现和真实加班，别只被涨薪数字吸引。</span></p>
+            </div>
+            <p class="comments-empty">已收起 4 条评论要点，点击「展开评论要点」查看。</p>
+          </section>
+        </main>
+
+        <!-- right margin column: AI 观点 -->
+        <aside class="margin" aria-label="AI 观点">
+          <div class="margin-inner">
+            <div class="margin-label">AI 观点</div>
+            <p class="margin-note">模型自己的判断，不是社区共识</p>
+            <div class="stance"><span>先留，</span><br><span>后动。</span></div>
+            <p class="m-headline">别急着裸辞，先把自己放到市场上定价</p>
+            <p class="m-body">你的困境不是「走还是留」，而是还没拿到外面的真实报价。先面试、拿 offer，再决定要不要走。</p>
+            <div class="m-points">
+              <div class="m-point"><span class="n">1</span><span><b>筹码</b>　先面试，用 offer 校准身价，比内耗有用。<span class="basis">〔评论〕</span></span></div>
+              <div class="m-point"><span class="n">2</span><span><b>底线</b>　房贷是硬约束，先留 6–12 个月缓冲。<span class="basis">〔主题+评论〕</span></span></div>
+              <div class="m-point"><span class="n">3</span><span><b>窗口</b>　窗口在收窄，但趁早不等于冲动掀桌。<span class="basis">〔评论〕</span></span></div>
+            </div>
+            <div class="m-counter">
+              <b>反面条件 / 何时反转</b>
+              <p>如果现岗位已经影响到健康，或新机会能覆盖 12 个月以上家庭支出，优先离开。</p>
+            </div>
+          </div>
+        </aside>
+
+        <div class="loading-veil" role="status" aria-live="polite">
+          <div class="loading-box"><span class="spinner" aria-hidden="true"></span>正在重新整理对话与 AI 观点…</div>
+        </div>
+      </div>
+
+      <footer class="win-foot">
+        <span class="disclaimer">内容由 AI 生成，仅供参考。演示用示例文本</span>
+        <div class="foot-actions">
+          <button class="btn ghost" id="regenBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+            <span id="regenText">重新生成</span>
+          </button>
+          <button class="btn primary" id="closeBtn" type="button">关闭</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <button class="reopen" id="reopenBtn" type="button" hidden>打开 AI 总结弹窗</button>
+
+  <script>
+    (function () {
+      var modal = document.getElementById('modal');
+      var layer = document.getElementById('modalLayer');
+      var handle = document.getElementById('dragHandle');
+      var reopen = document.getElementById('reopenBtn');
+      var regen = document.getElementById('regenBtn');
+      var regenText = document.getElementById('regenText');
+      var toggle = document.getElementById('toggleComments');
+      var toggleText = document.getElementById('toggleText');
+      var timer = null;
+
+      /* drag: pointer events, clamped to viewport, double-click resets */
+      var EDGE = 10;
+      var pos = { x: 0, y: 0 };
+      var drag = null;
+      function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+      function applyPos() { modal.style.transform = 'translate3d(' + pos.x + 'px,' + pos.y + 'px,0)'; }
+      function bounds() {
+        var r = modal.getBoundingClientRect();
+        var top = EDGE + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--modal-safe-top')) || 0);
+        return {
+          minX: EDGE, maxX: Math.max(EDGE, window.innerWidth - r.width - EDGE),
+          minY: top, maxY: Math.max(top, window.innerHeight - r.height - EDGE)
+        };
+      }
+      function reclamp() {
+        var b = bounds();
+        pos.x = clamp(pos.x, b.minX, b.maxX);
+        pos.y = clamp(pos.y, b.minY, b.maxY);
+        applyPos();
+      }
+      function center() {
+        var r = modal.getBoundingClientRect();
+        pos.x = Math.round((window.innerWidth - r.width) / 2);
+        pos.y = Math.round((window.innerHeight - r.height) / 2);
+        reclamp();
+      }
+      handle.addEventListener('pointerdown', function (e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        if (e.target.closest('button, a')) return;
+        e.preventDefault();
+        drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, baseX: pos.x, baseY: pos.y };
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        modal.classList.add('dragging');
+      });
+      handle.addEventListener('pointermove', function (e) {
+        if (!drag || e.pointerId !== drag.id) return;
+        var b = bounds();
+        pos.x = clamp(drag.baseX + (e.clientX - drag.startX), b.minX, b.maxX);
+        pos.y = clamp(drag.baseY + (e.clientY - drag.startY), b.minY, b.maxY);
+        applyPos();
+      });
+      function endDrag(e) { if (!drag || (e && e.pointerId !== drag.id)) return; drag = null; modal.classList.remove('dragging'); }
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+      handle.addEventListener('lostpointercapture', function () { endDrag(); });
+      handle.addEventListener('dblclick', function (e) { if (e.target.closest('button, a')) return; center(); });
+      window.addEventListener('resize', function () { if (!layer.hidden) reclamp(); });
+
+      /* actions */
+      function open() { layer.hidden = false; reopen.hidden = true; reclamp(); }
+      function close() { layer.hidden = true; reopen.hidden = false; }
+      function regenerate() {
+        if (timer) return;
+        modal.classList.add('is-loading');
+        modal.setAttribute('aria-busy', 'true');
+        regen.disabled = true;
+        regenText.textContent = '正在整理…';
+        timer = setTimeout(function () {
+          modal.classList.remove('is-loading');
+          modal.removeAttribute('aria-busy');
+          regen.disabled = false;
+          regenText.textContent = '重新生成';
+          timer = null;
+        }, 950);
+      }
+      function toggleComments() {
+        var lean = modal.classList.toggle('lean');
+        toggle.setAttribute('aria-expanded', lean ? 'false' : 'true');
+        toggle.setAttribute('aria-label', lean ? '展开评论要点' : '收起评论要点');
+        toggleText.textContent = lean ? '展开评论要点' : '收起评论要点';
+      }
+
+      document.getElementById('closeIcon').addEventListener('click', close);
+      document.getElementById('closeBtn').addEventListener('click', close);
+      reopen.addEventListener('click', open);
+      regen.addEventListener('click', regenerate);
+      toggle.addEventListener('click', toggleComments);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !layer.hidden) close(); });
+
+      center();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () { if (!drag) center(); });
+      }
+    })();
+  </script>
+</body>
+</html>

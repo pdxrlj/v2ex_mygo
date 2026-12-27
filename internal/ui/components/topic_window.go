@@ -140,6 +140,7 @@ type TopicWindow struct {
 	replyIDs map[int]struct{} // ids already in replies, to drop page overlaps
 	page     int              // last reply page loaded, 0 until the first
 	pages    int              // pages the first reply response reported
+	perPage  int              // replies per page reported by pagination
 	loading  bool
 	replyErr string
 	// replyRev changes whenever replies change; the UI thread rebuilds the
@@ -186,10 +187,12 @@ type TopicWindow struct {
 
 	// aiOpen shows the AI summary dialog over the window. The UI thread owns
 	// aiOpen, aiLoading, aiText, aiErr, aiModel, aiReplyCount, aiSummary,
-	// aiFallback, aiCommenters and aiCommentsCollapsed; aiMu guards the
-	// request's cancel and epoch and the outcome the background request
-	// leaves for the UI thread. aiEpoch drops an outcome after the dialog
-	// closes, a request is replaced or the window closes.
+	// aiFallback, aiCommenters, aiCommentsCollapsed and the dialog's dragged
+	// position (aiPosSet, aiPosX, aiPosY); aiModel is only sent to the model
+	// and never shown in the UI. aiMu guards the request's cancel and epoch
+	// and the outcome the background request leaves for the UI thread.
+	// aiEpoch drops an outcome after the dialog closes, a request is replaced
+	// or the window closes.
 	aiOpen              bool
 	aiLoading           bool
 	aiText              string
@@ -200,6 +203,8 @@ type TopicWindow struct {
 	aiFallback          string
 	aiCommenters        map[string]string
 	aiCommentsCollapsed bool
+	aiPosSet            bool
+	aiPosX, aiPosY      float32
 	aiMu                sync.Mutex
 	aiEpoch             int
 	aiCancel            func()
@@ -758,6 +763,9 @@ func (t *TopicWindow) fetchInitial(fromCache bool) {
 		}
 		t.page = 1
 		t.pages = pagination.Pages
+		if pagination.PerPage > 0 {
+			t.perPage = pagination.PerPage
+		}
 		t.loading = false
 		t.replyErr = ""
 		t.replyRev++
@@ -825,6 +833,9 @@ func (t *TopicWindow) loadReplyPage(page int) {
 		}
 		t.page = page
 		t.pages = pagination.Pages
+	}
+	if pagination.PerPage > 0 {
+		t.perPage = pagination.PerPage
 	}
 	t.replyRev++
 	t.mu.Unlock()
@@ -1513,6 +1524,9 @@ func (t *TopicWindow) reloadReplies() {
 		}
 		t.page = 1
 		t.pages = pagination.Pages
+		if pagination.PerPage > 0 {
+			t.perPage = pagination.PerPage
+		}
 		t.loading = false
 		t.replyRev++
 	case caughtUp && pagination.Pages > 0 && pagination.Pages <= oldPages+1:
@@ -1670,39 +1684,34 @@ func (t *TopicWindow) repliesList(c *ui.Context) {
 }
 
 // replyDisplay is one row of the flattened reply conversation: which thread
-// node it shows, how deep it is indented, and whether it starts a new root
-// conversation after the first.
+// node it shows, its level (0 for a conversation's root, 1 for every reply
+// gathered under it), and how the tree connector lines join neighbouring
+// rows without state carried between list items.
 type replyDisplay struct {
 	nodeIndex int
 	depth     int
-	attached  bool
-	rootStart bool
+	rootFloor int  // floor number of the conversation's root reply
+	rootStart bool // starts a new root conversation after the first
+	hasKids   bool // root row with replies below: draw the trunk under its avatar
+	groupEnd  bool // last row of the conversation: the child trunk stops here
 }
 
-// flattenReplies turns the threaded replies into rows for the virtual list:
-// depth records the indentation and attached marks a reply that directly
-// follows its parent, as the nested thread groups did.
+// flattenReplies turns the threaded replies into rows for the virtual list.
+// A conversation is drawn in two levels, as the reference thread layout: its
+// root at depth 0, and every answer anywhere in its branch at depth 1 so
+// deep @ chains never indent the text off the pane. The header's → #floor
+// badge and the body's @user #floor prefix say which floor an answer names.
 func flattenReplies(nodes []replyNode) []replyDisplay {
 	rows := make([]replyDisplay, 0, len(nodes))
-	var add func(index, depth int, attached bool)
-	add = func(index, depth int, attached bool) {
-		node := nodes[index]
-		rows = append(rows, replyDisplay{
-			nodeIndex: index,
-			depth:     depth,
-			attached:  attached,
-		})
-		if len(node.children) == 0 {
-			return
-		}
-		if depth >= maxReplyDepth {
-			for _, child := range node.children {
-				add(child, depth, false)
-			}
-			return
-		}
-		for _, child := range node.children {
-			add(child, depth+1, true)
+	var addChildren func(indices []int, rootFloor int)
+	addChildren = func(indices []int, rootFloor int) {
+		for _, index := range indices {
+			rows = append(rows, replyDisplay{
+				nodeIndex: index,
+				depth:     1,
+				rootFloor: rootFloor,
+			})
+			addChildren(nodes[index].children, rootFloor)
 		}
 	}
 
@@ -1711,37 +1720,104 @@ func flattenReplies(nodes []replyNode) []replyDisplay {
 		if nodes[i].parent >= 0 {
 			continue
 		}
+		rootFloor := nodes[i].floor
 		start := len(rows)
-		add(i, 0, false)
-		if !firstRoot && len(rows) > start {
-			rows[start].rootStart = true
-		}
+		rows = append(rows, replyDisplay{
+			nodeIndex: i,
+			depth:     0,
+			rootFloor: rootFloor,
+			rootStart: !firstRoot,
+		})
 		firstRoot = false
+		addChildren(nodes[i].children, rootFloor)
+		if len(rows) > start+1 {
+			rows[start].hasKids = true
+			rows[len(rows)-1].groupEnd = true
+		}
 	}
 	return rows
 }
 
-// replyDisplayRow draws one flattened reply with the indentation rails of
-// its depth, and the hairline above a new root conversation.
+const (
+	replyRootAvatarSize  = 32
+	replyChildAvatarSize = 24
+	replyRootGap         = 12
+	replyChildGap        = 10
+	replyRowPadX         = 6
+	replyRootPadTop      = 10
+	replyRootPadBottom   = 10
+	replyChildPadTop     = 8
+	replyChildPadBottom  = 10
+	replyTreeRadius      = 11
+	replyTreeWidth       = 1.5
+)
+
+// replyContentOffset is how far a child avatar's left edge sits past the
+// row's padded left edge: right under the root's author name. The vertical
+// tree line runs down the root avatar's horizontal centre.
+const replyContentOffset = replyRootAvatarSize + replyRootGap
+
+// replyTreeColor is the muted grey of the rounded branch lines.
+func replyTreeColor(th *ui.Theme) ui.Color {
+	return th.TextMuted.Alpha(0.32)
+}
+
+// replyLinkColor is the blue of @user #floor prefixes and → #floor badges:
+// a touch brighter than Accent on dark surfaces, as in the reference.
+func replyLinkColor(th *ui.Theme) ui.Color {
+	if th.Dark {
+		return th.AccentHover
+	}
+	return th.Accent
+}
+
+// replyDisplayRow draws one flattened reply and its share of the tree lines.
+// Each row paints its own segments from its top edge down, so rows virtualised
+// in or out of the window still join into one continuous branch line.
 func (t *TopicWindow) replyDisplayRow(c *ui.Context, th *ui.Theme, node replyNode, d replyDisplay) {
 	ui.Column(c).FillWidth().Children(func() {
 		if d.rootStart {
 			ui.Box(c).FillWidth().Height(1).
-				Background(th.Border.Alpha(0.2))
+				Background(th.Border.Alpha(0.45)).Margin(4, 0, 2, 0)
 		}
+
+		row := t.replyRowShell(c, node, d.depth, d.rootFloor)
+		lineColor := replyTreeColor(th)
 		if d.depth == 0 {
-			t.replyRow(c, node, d.attached)
-			return
-		}
-		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			for range d.depth {
-				ui.Box(c).Width(2).MarginEnd(14).
-					Background(th.Border.Alpha(0.25))
+			if d.hasKids {
+				row = row.Draw(func(p *ui.Painter, r ui.Rect) {
+					x := r.X + replyRowPadX + replyRootAvatarSize/2
+					// Begin behind the lower part of the avatar so the line
+					// appears to come straight out of its bottom edge.
+					y0 := r.Y + replyRootPadTop + replyRootAvatarSize*0.6
+					p.Line(x, y0, x, r.Y+r.H, replyTreeWidth, lineColor)
+				})
 			}
-			ui.Column(c).Grow(1).Children(func() {
-				t.replyRow(c, node, d.attached)
+		} else {
+			groupEnd := d.groupEnd
+			row = row.Draw(func(p *ui.Painter, r ui.Rect) {
+				trunkX := r.X + replyRowPadX + replyRootAvatarSize/2
+				branchY := r.Y + replyChildPadTop + replyChildAvatarSize/2
+				endX := r.X + replyRowPadX + replyContentOffset - 5
+
+				// Butt caps make neighbouring rows' segments meet squarely
+				// at the row boundary without a rounded overlap dot.
+				stem := &ui.Path{}
+				stem.MoveTo(trunkX, r.Y)
+				stemY := branchY - replyTreeRadius
+				if !groupEnd {
+					stemY = r.Y + r.H
+				}
+				stem.LineTo(trunkX, stemY).Cap(ui.ButtCap)
+				p.StrokePath(stem, replyTreeWidth, lineColor)
+
+				elbow := &ui.Path{}
+				elbow.MoveTo(trunkX, branchY-replyTreeRadius).
+					QuadTo(trunkX, branchY, trunkX+replyTreeRadius, branchY).
+					LineTo(endX, branchY)
+				p.StrokePath(elbow, replyTreeWidth, lineColor)
 			})
-		})
+		}
 	})
 }
 
@@ -1758,10 +1834,6 @@ type replyNode struct {
 	parent   int
 	children []int
 }
-
-// maxReplyDepth is how many levels a nested conversation is indented; a
-// deeper answer keeps the last level's indent so the text stays readable.
-const maxReplyDepth = 3
 
 // maxReplyPictureHeight is the tallest a reply's picture shows in the pane.
 // A smaller picture keeps its own size; a taller one becomes a thumbnail,
@@ -1860,14 +1932,14 @@ func (t *TopicWindow) replyButton(c *ui.Context, author string) {
 
 	var button ui.Element
 	button = ui.ButtonBase(c).Label("回复 "+author).
-		Padding(1, 6).
-		Radius(5).
-		Height(18).
+		Padding(1, 5).
+		Radius(4).
+		Height(20).
 		Cursor(ui.CursorPointer).
 		Tooltip("回复 @" + author).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			if button.Hovered() {
-				p.Fill(r, th.Accent.Alpha(0.13), 5)
+				p.Fill(r, th.Accent.Alpha(0.13), 4)
 			}
 		})
 	button.Children(func() {
@@ -1875,7 +1947,7 @@ func (t *TopicWindow) replyButton(c *ui.Context, author string) {
 		if button.Hovered() {
 			color = th.Accent
 		}
-		ui.Text(c, "回复").FontSize(10.5).TextColor(color)
+		ui.Text(c, "回复").FontSize(11).TextColor(color)
 	}).OnClick(func() {
 		t.startReplyTo(c, author)
 	})
@@ -1979,14 +2051,23 @@ func isMentionRune(r rune) bool {
 	return false
 }
 
-// replyRow draws one reply as a row of the thread: avatar in a narrow
-// gutter, meta and content beside it, no card of its own. The meta line
-// carries the author, the poster and reply-target tags and, at the right,
-// the floor and the time; the content starts under the author, not under
-// the avatar, so the eye follows one column down the thread. The target
-// tag is drawn only when the parent is not the row right above: a root,
-// or a reply past the nesting cap.
+// replyRow draws a reply on its own, outside the flattened list (previews
+// and tests): a root row when it answers nobody, a reply row otherwise.
 func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
+	depth, rootFloor := 0, node.floor
+	if node.parent >= 0 {
+		depth, rootFloor = 1, 0
+	}
+	t.replyRowShell(c, node, depth, rootFloor)
+}
+
+// replyRowShell draws one reply in the reference thread layout: a rounded
+// square avatar on the left, author and relative time on the meta line,
+// #floor and 回复 on its right, and the content starting under the author.
+// A reply inside a conversation carries a blue @user #floor prefix on its
+// body and, when it answers a floor other than the conversation root, a
+// blue → #floor badge beside its name.
+func (t *TopicWindow) replyRowShell(c *ui.Context, node replyNode, depth, rootFloor int) ui.Element {
 	th := c.Theme()
 	reply := node.reply
 
@@ -2004,41 +2085,52 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 
 	md, ok := t.repliesMD[reply.ID]
 	if !ok {
-		md = t.topicMarkdown(&markdown.Options{})
+		md = t.topicMarkdown(&markdown.Options{Theme: &markdown.Theme{Link: replyLinkColor(th)}})
 		t.repliesMD[reply.ID] = md
+	} else if md.Theme != nil {
+		// Follow dark / light switches on an already parsed reply.
+		md.Theme.Link = replyLinkColor(th)
+	}
+
+	depthRoot := depth == 0
+	avatarSize, gap := float32(replyRootAvatarSize), float32(replyRootGap)
+	padTop, padBottom, padLeft := float32(replyRootPadTop), float32(replyRootPadBottom), float32(replyRowPadX)
+	authorSize := float32(13)
+	if !depthRoot {
+		avatarSize, gap = replyChildAvatarSize, replyChildGap
+		padTop, padBottom = replyChildPadTop, replyChildPadBottom
+		padLeft = replyRowPadX + replyContentOffset
+		authorSize = 12.5
 	}
 
 	row := ui.Row(c).FillWidth().
-		Padding(10, 8).
+		Padding(padTop, replyRowPadX, padBottom, padLeft).
 		Radius(8).
-		Gap(12).
+		Gap(gap).
 		AlignItems(ui.Start)
-	// Rows have no fill of their own; a light one follows the pointer so
-	// a long thread still shows which reply is under it.
 	if row.Hovered() {
-		row.Background(th.Surface)
+		row.Background(th.SurfaceHover.Alpha(0.55))
 	}
 
 	row.Children(func() {
-		t.profileAvatarButton(c, author, avatarURL, 26, reply.Member)
+		t.replyAvatar(c, author, avatarURL, avatarSize, reply.Member)
 
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, author).FontSize(12).FontWeight(600).TextColor(th.Text)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Text(c, author).FontSize(authorSize).FontWeight(600).TextColor(th.Text)
 				if isPoster {
 					t.replyTag(c, "楼主", th.Accent, th.Accent.Alpha(0.12))
 				}
-				if node.replyTo != "" && (node.parent < 0 || !attached) {
-					target := "回复 @" + node.replyTo
-					if node.replyFor > 0 {
-						target += " · #" + strconv.Itoa(node.replyFor)
-					}
-					t.replyTag(c, target, th.Accent, th.Accent.Alpha(0.08))
+				if !depthRoot && node.replyFor > 0 && node.replyFor != rootFloor {
+					ui.Text(c, "→ #"+strconv.Itoa(node.replyFor)).
+						FontSize(11).FontWeight(500).TextColor(replyLinkColor(th)).
+						Tooltip(fmt.Sprintf("这条回复直接回答第 %d 楼", node.replyFor))
 				}
+				ui.Text(c, timeAgo(reply.Created)).FontSize(11).
+					TextColor(th.TextMuted).SingleLine().
+					Tooltip(time.Unix(reply.Created, 0).Format("2006-01-02 15:04"))
 				ui.Spacer(c)
-				ui.Text(c, fmt.Sprintf("#%d · %s",
-					node.floor, timeAgo(reply.Created))).
-					FontSize(10).TextColor(th.TextMuted)
+				t.replyFloorButton(c, node.floor)
 				// A reply with no member behind it has no name to mention,
 				// so there is nobody for the button to answer.
 				if reply.Member != nil && reply.Member.Username != "" {
@@ -2046,11 +2138,117 @@ func (t *TopicWindow) replyRow(c *ui.Context, node replyNode, attached bool) {
 				}
 			})
 
-			t.replyContent(c, node.content, node.pictures, md)
+			content, pictures := replyMentionBody(node)
+			t.replyContent(c, content, pictures, md)
 			if blocks := findBase64Blocks(node.content); len(blocks) > 0 {
 				t.replyBase64(c, reply.ID, blocks)
 			}
 		})
+	})
+	return row
+}
+
+// replyFloorButton draws the #N floor label on a reply's meta line. Clicking
+// it opens that floor on V2EX in the browser, as a thread's #number link does.
+func (t *TopicWindow) replyFloorButton(c *ui.Context, floor int) {
+	th := c.Theme()
+	label := "#" + strconv.Itoa(floor)
+
+	var button ui.Element
+	button = ui.ButtonBase(c).Label("打开第 "+strconv.Itoa(floor)+" 楼").
+		Padding(1, 3).Height(20).Radius(4).
+		Cursor(ui.CursorPointer).
+		Tooltip("在浏览器中打开第 " + strconv.Itoa(floor) + " 楼").
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			if button.Hovered() {
+				p.Fill(r, th.Accent.Alpha(0.12), 4)
+			}
+		})
+	button.Children(func() {
+		color := th.TextMuted
+		if button.Hovered() {
+			color = th.Accent
+		}
+		ui.Text(c, label).FontSize(11).TextColor(color)
+	}).OnClick(func() {
+		t.mu.Lock()
+		perPage := t.perPage
+		t.mu.Unlock()
+		go mygo.Shell.OpenExternal(replyFloorURL(t.topic, t.topicID, perPage, floor))
+	})
+}
+
+// replyFloorURL builds V2EX's link to one reply floor, including the page
+// query when the floor sits past the first page.
+func replyFloorURL(topic *api.TopicInfo, topicID, perPage, floor int) string {
+	base := ""
+	if topic != nil {
+		base = topicURL(*topic)
+	}
+	if base == "" {
+		if topicID <= 0 {
+			topicID = 1
+		}
+		base = "https://www.v2ex.com/t/" + strconv.Itoa(topicID)
+	}
+	url := base
+	if perPage > 0 && floor > perPage {
+		url += "?p=" + strconv.Itoa((floor-1)/perPage+1)
+	}
+	return url + "#reply" + strconv.Itoa(floor)
+}
+
+// replyMentionBody puts the blue @user #floor link back in front of a
+// reply's body: threadReplies took the leading mention off into replyTo so
+// the thread could group by it, and the reference layout writes it inline
+// before the words again, with the target floor attached. Picture offsets
+// are shifted on a copy so the cached node offsets stay untouched.
+func replyMentionBody(node replyNode) (string, []pictureLink) {
+	if node.replyTo == "" {
+		return node.content, node.pictures
+	}
+	label := "@" + node.replyTo
+	if node.replyFor > 0 {
+		label += " #" + strconv.Itoa(node.replyFor)
+	}
+	prefix := "[" + label + "](" + memberURL + url.PathEscape(node.replyTo) + ")"
+
+	if strings.EqualFold(strings.TrimSpace(node.content), "@"+node.replyTo) {
+		// A body that was only the mention is already in the prefix.
+		return prefix, nil
+	}
+
+	links := make([]pictureLink, len(node.pictures))
+	copy(links, node.pictures)
+	shift := len(prefix) + 1
+	for i := range links {
+		links[i].start += shift
+		links[i].end += shift
+	}
+	return prefix + " " + node.content, links
+}
+
+// replyAvatar draws the rounded-square avatar of a reply. Clicking it opens
+// the member's profile card, as the rest of the window's avatars do.
+func (t *TopicWindow) replyAvatar(c *ui.Context, name, avatarURL string, size float32, member *api.MemberInfo) {
+	img := avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)
+	if member == nil || member.Username == "" {
+		avatarSquare(c, name, img, size)
+		return
+	}
+
+	btn := ui.ButtonBase(c).Label("查看 "+member.Username+" 的资料").
+		Size(size, size).Radius(avatarSquareRadius(size)).Clip().Shrink(0).Center().
+		Cursor(ui.CursorPointer)
+	if !t.profileOpen && t.lightbox == nil {
+		btn = btn.Tooltip("查看 " + member.Username + " 的资料")
+	}
+	btn.Children(func() {
+		avatarSquare(c, name, img, size)
+	}).OnClick(func() {
+		t.profileMember = member
+		t.profileOpen = true
+		t.invalidate()
 	})
 }
 

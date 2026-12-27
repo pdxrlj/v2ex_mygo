@@ -16,11 +16,11 @@ import (
 // stays a plain picture.
 func (t *TopicWindow) profileAvatarButton(c *ui.Context, name, avatarURL string, size float32, member *api.MemberInfo) ui.Element {
 	if member == nil || member.Username == "" {
-		return ui.Avatar(c, name, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(size, size)
+		return avatarSquare(c, name, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon), size)
 	}
 
 	btn := ui.ButtonBase(c).Label("查看 "+member.Username+" 的资料").
-		Size(size, size).Radius(size / 2).Center().
+		Size(size, size).Radius(avatarSquareRadius(size)).Clip().Shrink(0).Center().
 		Cursor(ui.CursorPointer)
 	// Hide the tip while another overlay is open, so it cannot linger over
 	// the dialog or the picture preview.
@@ -28,7 +28,7 @@ func (t *TopicWindow) profileAvatarButton(c *ui.Context, name, avatarURL string,
 		btn = btn.Tooltip("查看 " + member.Username + " 的资料")
 	}
 	btn.Children(func() {
-		ui.Avatar(c, name, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon)).Size(size, size)
+		avatarSquare(c, name, avatarBitmap(t.proxy, avatarURL, t.invalidateSoon), size)
 	})
 	btn.OnClick(func() {
 		t.profileMember = member
@@ -116,24 +116,24 @@ func (t *TopicWindow) profileCardModal(c *ui.Context) {
 
 // profileCardAvatar draws the member's picture in the profile card. Once the
 // picture has loaded, clicking it opens the lightbox so the avatar can be
-// viewed enlarged; without a picture the initial disc stays plain.
+// viewed enlarged; without a picture the initial tile stays plain.
 func (t *TopicWindow) profileCardAvatar(c *ui.Context, m *api.MemberInfo, avatarURL string, size float32) {
 	src := avatarImage(t.proxy, avatarURL, t.invalidateSoon)
 	bmp, _ := src.(*ui.Bitmap)
 	if src == nil {
-		ui.Avatar(c, m.Username, bmp).Size(size, size)
+		avatarSquare(c, m.Username, bmp, size)
 		return
 	}
 
 	winW, winH := c.Size()
 	btn := ui.ButtonBase(c).Label("放大查看 "+m.Username+" 的头像").
-		Size(size, size).Radius(size / 2).Center().
+		Size(size, size).Radius(avatarSquareRadius(size)).Clip().Shrink(0).Center().
 		Cursor(ui.CursorPointer)
 	if t.lightbox == nil {
 		btn = btn.Tooltip("点击放大查看头像")
 	}
 	btn.Children(func() {
-		ui.Avatar(c, m.Username, bmp).Size(size, size)
+		avatarSquare(c, m.Username, bmp, size)
 	})
 	btn.OnClick(func() {
 		t.showPicture(src, avatarURL)

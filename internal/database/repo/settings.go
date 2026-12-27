@@ -76,6 +76,11 @@ const AIAPIKey = "ai_api_key"
 // AIModelKey is the model name the AI summary requests.
 const AIModelKey = "ai_model"
 
+// AISummariesCacheKey stores the most recent generated topic summaries as
+// JSON, so reopening the AI summary dialog or topic does not regenerate an
+// answer the member already has unless they click 重新生成.
+const AISummariesCacheKey = "ai_summaries_cache"
+
 // AIModelsKey caches the last model list the endpoint returned, as JSON, so
 // the settings card can offer choices after a restart without asking again.
 const AIModelsKey = "ai_models"

@@ -696,3 +696,546 @@ func TestAISummaryLegacyMarkdownStillRendersInDialog(t *testing.T) {
 		t.Fatalf("legacy markdown dialog texts = %q, want fold toggle", tt.Texts())
 	}
 }
+
+func validTestAIView() aiSummaryView {
+	return aiSummaryView{
+		Stance:   "先留后动",
+		Headline: "别急着裸辞，先把自己放到市场上定价",
+		Body:     "你的困境不是走还是留，而是还没拿到外面的真实报价。",
+		Points: []aiSummaryViewPoint{
+			{Lead: "筹码", Text: "先面试，用 offer 校准身价。", Basis: "topic"},
+			{Lead: "底线", Text: "房贷是硬约束，先留缓冲。", Basis: "both"},
+		},
+		Counter: "如果现岗位已经影响到健康，或新机会能覆盖家庭支出，优先离开。",
+	}
+}
+
+func encodeTestAISummary(t *testing.T, view *aiSummaryView) string {
+	t.Helper()
+	payload := map[string]any{
+		"verdict": map[string]any{
+			"conclusion": "先面试试水，别裸辞",
+			"highlights": []any{},
+			"detail":     "用真实 offer 判断去留。",
+		},
+		"topic_points":   []map[string]any{{"lead": "现状", "text": "主题正文要点。"}},
+		"comment_points": []map[string]any{{"text": "评论要点。", "commenters": []string{"alice"}}},
+	}
+	if view != nil {
+		payload["ai_view"] = view
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	return string(encoded)
+}
+
+func TestBuildAISummaryMessagesRequestsAIView(t *testing.T) {
+	topic := &api.TopicInfo{ID: 1, Title: "标题", Content: "正文", Member: &api.MemberInfo{Username: "alice"}}
+	messages := buildAISummaryMessages(topic, []api.ReplyInfo{
+		{ID: 1, Content: "回复", Member: &api.MemberInfo{Username: "bob"}},
+	})
+	system := messages[0].Content
+	for _, want := range []string{"ai_view", "stance", "headline", "\"counter\"", "\"topic\"", "\"comments\"", "\"both\"", "不是社区共识"} {
+		if !strings.Contains(system, want) {
+			t.Errorf("system prompt missing %q", want)
+		}
+	}
+	empty := buildAISummaryMessages(topic, nil)[1].Content
+	if !strings.Contains(empty, "basis 只能使用 \"topic\"") {
+		t.Errorf("no-reply prompt does not restrict ai_view basis:\n%s", empty)
+	}
+}
+
+func TestParseAISummaryNormalizesAIViewAndTrimsLengths(t *testing.T) {
+	view := aiSummaryView{
+		Stance:   " 先留后动 ",
+		Headline: strings.Repeat("判", 35),
+		Body:     strings.Repeat("体", 110),
+		Points: []aiSummaryViewPoint{
+			{Lead: "非法", Text: "依据不在枚举里。", Basis: "rumor"},
+			{Lead: "筹码筹码筹码筹码筹码", Text: strings.Repeat("点", 80), Basis: "topic"},
+			{Lead: "底线", Text: "先留缓冲。", Basis: "comments"},
+			{Lead: "窗口", Text: "窗口在收窄。", Basis: "BOTH"},
+			{Lead: "多余", Text: "第四条理由。", Basis: "topic"},
+		},
+		Counter: strings.Repeat("反", 100),
+	}
+	raw := encodeTestAISummary(t, &view)
+	result, fallback, err := parseAISummary(raw, map[string]string{"alice": "alice"})
+	if err != nil {
+		t.Fatalf("parseAISummary: %v", err)
+	}
+	if fallback != "" || result == nil || result.AIView == nil {
+		t.Fatalf("fallback=%q result=%+v", fallback, result)
+	}
+	got := result.AIView
+	if got.Stance != "先留后动" {
+		t.Fatalf("stance = %q", got.Stance)
+	}
+	if n := utf8.RuneCountInString(got.Headline); n != aiViewHeadlineMax {
+		t.Fatalf("headline runes = %d, want %d", n, aiViewHeadlineMax)
+	}
+	if n := utf8.RuneCountInString(got.Body); n != aiViewBodyMax {
+		t.Fatalf("body runes = %d, want %d", n, aiViewBodyMax)
+	}
+	if n := utf8.RuneCountInString(got.Counter); n != aiViewCounterMax {
+		t.Fatalf("counter runes = %d, want %d", n, aiViewCounterMax)
+	}
+	if len(got.Points) != aiViewPointsMax {
+		t.Fatalf("points = %+v, want %d", got.Points, aiViewPointsMax)
+	}
+	if p := got.Points[0]; p.Basis != "topic" || utf8.RuneCountInString(p.Lead) != aiViewLeadMax ||
+		utf8.RuneCountInString(p.Text) != aiViewPointTextMax {
+		t.Fatalf("trimmed first point = %+v", p)
+	}
+	if got.Points[1].Basis != "comments" || got.Points[2].Basis != "both" {
+		t.Fatalf("normalized bases = %+v", got.Points)
+	}
+}
+
+func TestParseAISummaryAIViewRejectsInvalidOrInsufficientViews(t *testing.T) {
+	base := validTestAIView()
+	withPoints := func(bases ...string) aiSummaryView {
+		v := base
+		v.Points = nil
+		for i, basis := range bases {
+			v.Points = append(v.Points, aiSummaryViewPoint{
+				Lead: "依据", Text: "这是第" + string(rune('一'+i)) + "条理由。", Basis: basis,
+			})
+		}
+		return v
+	}
+
+	// Older responses without ai_view keep parsing.
+	result, _, err := parseAISummary(encodeTestAISummary(t, nil), map[string]string{"alice": "alice"})
+	if err != nil || result == nil || result.AIView != nil {
+		t.Fatalf("no ai_view: result=%+v err=%v", result, err)
+	}
+	nullRaw := `{"verdict":{"conclusion":"先面试试水，别裸辞"},"topic_points":[{"text":"主题正文要点。"}],"comment_points":[{"text":"评论要点。"}],"ai_view":null}`
+	result, _, err = parseAISummary(nullRaw, nil)
+	if err != nil || result == nil || result.AIView != nil {
+		t.Fatalf("null ai_view: result=%+v err=%v", result, err)
+	}
+	malformedRaw := `{"verdict":{"conclusion":"先面试试水，别裸辞"},"topic_points":[{"text":"主题正文要点。"}],"comment_points":[{"text":"评论要点。"}],"ai_view":"not an object"}`
+	result, _, err = parseAISummary(malformedRaw, nil)
+	if err != nil || result == nil || result.AIView != nil {
+		t.Fatalf("malformed ai_view should be dropped, not fail the summary: result=%+v err=%v", result, err)
+	}
+
+	cases := []struct {
+		name string
+		view aiSummaryView
+	}{
+		{name: "short stance", view: func() aiSummaryView { v := base; v.Stance = "留"; return v }()},
+		{name: "short headline", view: func() aiSummaryView { v := base; v.Headline = "太短标题"; return v }()},
+		{name: "empty body", view: func() aiSummaryView { v := base; v.Body = "  "; return v }()},
+		{name: "empty counter", view: func() aiSummaryView { v := base; v.Counter = ""; return v }()},
+		{name: "one point", view: withPoints("topic")},
+		{name: "invalid bases", view: withPoints("rumor", "unknown")},
+		{name: "mixed invalid bases", view: withPoints("topic", "rumor")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, _, err := parseAISummary(encodeTestAISummary(t, &tc.view), map[string]string{"alice": "alice"})
+			if err != nil {
+				t.Fatalf("parseAISummary: %v", err)
+			}
+			if result == nil {
+				t.Fatal("summary itself should still parse")
+			}
+			if result.AIView != nil {
+				t.Fatalf("ai_view = %+v, want nil", result.AIView)
+			}
+		})
+	}
+
+	// Without loaded comments a point cannot cite comments. Offending points
+	// are dropped; if fewer than two remain the whole view is dropped.
+	commentsOnly := withPoints("comments", "comments")
+	result, _, err = parseAISummary(encodeTestAISummary(t, &commentsOnly), nil)
+	if err != nil || result == nil || result.AIView != nil {
+		t.Fatalf("comments-only without replies: result=%+v err=%v", result, err)
+	}
+	mixed := withPoints("comments", "topic", "both")
+	result, _, err = parseAISummary(encodeTestAISummary(t, &mixed), nil)
+	if err != nil || result == nil || result.AIView == nil {
+		t.Fatalf("mixed without replies: result=%+v err=%v", result, err)
+	}
+	if len(result.AIView.Points) != 2 || result.AIView.Points[0].Basis != "topic" || result.AIView.Points[1].Basis != "both" {
+		t.Fatalf("points without replies = %+v", result.AIView.Points)
+	}
+	result, _, err = parseAISummaryWithComments(encodeTestAISummary(t, &mixed), map[string]string{"alice": "alice"}, true)
+	if err != nil || result == nil || result.AIView == nil || len(result.AIView.Points) != 3 {
+		t.Fatalf("mixed with replies: result=%+v err=%v", result, err)
+	}
+}
+
+func TestAISummaryDialogRendersAIViewWithoutModelNameOrModelLabel(t *testing.T) {
+	view := validTestAIView()
+	view.Points = append(view.Points, aiSummaryViewPoint{
+		Lead: "窗口", Text: "窗口在收窄，但趁早不等于冲动掀桌。", Basis: "comments",
+	})
+	tw := &TopicWindow{
+		aiOpen:       true,
+		aiModel:      "glm-5.3",
+		aiReplyCount: 2,
+		aiCommenters: map[string]string{"alice": "alice", "bob": "bob"},
+		topic: &api.TopicInfo{
+			ID:      7,
+			Title:   "工作困境，该何去何从(二)",
+			Replies: 2,
+			Node:    &api.NodeInfo{Name: "career", Title: "职场话题"},
+		},
+		aiSummary: &aiSummaryResult{
+			Verdict: aiSummaryVerdict{
+				Conclusion: "先面试试水，别裸辞",
+				Highlights: []aiSummaryHighlight{{Text: "别裸辞", Tone: "amber", Emphasis: 3}},
+				Detail:     "用真实 offer 判断去留。",
+			},
+			TopicPoints: []aiSummaryPoint{
+				{Lead: "现状", Text: "工作多年，稳定但见顶。"},
+			},
+			CommentPoints: []aiSummaryCommentPoint{
+				{
+					Lead:       "先面试，别裸辞",
+					Text:       "先更新简历、出去聊几家。",
+					Highlights: []aiSummaryHighlight{{Text: "更新简历", Tone: "blue", Emphasis: 2}},
+					Commenters: []string{"alice"},
+				},
+			},
+			AIView: &view,
+		},
+	}
+	tt := ui.NewTester(tw.aiSummaryModal, 1440, 900)
+	tt.SetDark(true)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{
+		"AI 总结", "先看结论", "先面试试水，别裸辞", "主题摘要", "评论要点", "收起评论要点",
+		"AI 观点", "模型自己的判断，不是社区共识", "先留后动",
+		"别急着裸辞，先把自己放到市场上定价", "筹码", "〔主题〕", "〔主题+评论〕", "〔评论〕",
+		"反面条件 / 何时反转", "如果现岗位已经影响到健康",
+		"评论者：@alice", "基于主题正文与已加载的 2 条评论生成", "重新生成", "关闭",
+	} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("dialog texts missing %q:\n%s", want, texts)
+		}
+	}
+	for _, unwanted := range []string{"glm-5.3", "模型研判", "model-chip"} {
+		if strings.Contains(texts, unwanted) {
+			t.Errorf("dialog texts should not contain %q:\n%s", unwanted, texts)
+		}
+	}
+
+	if err := tt.Click("收起评论要点"); err != nil {
+		t.Fatalf("click 收起评论要点: %v", err)
+	}
+	tt.Frame()
+	if !tw.aiCommentsCollapsed {
+		t.Fatal("clicking 收起评论要点 did not fold comments")
+	}
+	folded := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(folded, "先更新简历") || strings.Contains(folded, "@alice") {
+		t.Fatalf("folded dialog still shows comments:\n%s", folded)
+	}
+	if !strings.Contains(folded, "先留后动") || !strings.Contains(folded, "展开评论要点") {
+		t.Fatalf("folding comments hid the AI view or expand action:\n%s", folded)
+	}
+	if err := tt.Click("展开评论要点"); err != nil {
+		t.Fatalf("click 展开评论要点: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("先更新简历") || !tt.HasText("评论者：@alice") {
+		t.Fatalf("expanded dialog lost comments: %q", tt.Texts())
+	}
+}
+
+func TestAISummaryDialogOldFormatShowsNoteNotAIView(t *testing.T) {
+	tw := &TopicWindow{
+		aiOpen:       true,
+		aiReplyCount: 1,
+		topic:        &api.TopicInfo{ID: 8, Title: "旧格式主题"},
+		aiSummary: &aiSummaryResult{
+			Verdict:     aiSummaryVerdict{Conclusion: "旧格式结论"},
+			TopicPoints: []aiSummaryPoint{{Lead: "现状", Text: "旧格式主题要点。"}},
+		},
+	}
+	tt := ui.NewTester(tw.aiSummaryModal, 900, 720)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, "本次结果不含 AI 观点，重新生成可获取。") {
+		t.Fatalf("old-format dialog texts missing ai_view note:\n%s", texts)
+	}
+	if strings.Contains(texts, "模型自己的判断") || strings.Contains(texts, "反面条件") ||
+		strings.Contains(texts, "〔主题〕") {
+		t.Fatalf("old-format dialog rendered an AI view:\n%s", texts)
+	}
+	if !tt.HasText("旧格式结论") || !tt.HasText("旧格式主题要点。") {
+		t.Fatalf("old-format dialog lost the summary:\n%s", texts)
+	}
+}
+
+func TestAISummaryDialogNoCommentsEmptyState(t *testing.T) {
+	view := validTestAIView()
+	view.Points = []aiSummaryViewPoint{
+		{Lead: "现状", Text: "稳定但见顶。", Basis: "topic"},
+		{Lead: "约束", Text: "房贷是硬约束。", Basis: "topic"},
+	}
+	tw := &TopicWindow{
+		aiOpen:       true,
+		aiReplyCount: 0,
+		topic:        &api.TopicInfo{ID: 9, Title: "没有评论的主题"},
+		aiSummary: &aiSummaryResult{
+			Verdict:     aiSummaryVerdict{Conclusion: "先看看正文"},
+			TopicPoints: []aiSummaryPoint{{Lead: "现状", Text: "只有主题正文。"}},
+			AIView:      &view,
+		},
+	}
+	tt := ui.NewTester(tw.aiSummaryModal, 900, 720)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, "当前没有已加载的评论。") {
+		t.Fatalf("no-comment dialog missing empty state:\n%s", texts)
+	}
+	if !strings.Contains(texts, "当前没有已加载的评论，仅总结主题正文") {
+		t.Fatalf("no-comment dialog missing source note:\n%s", texts)
+	}
+	if strings.Contains(texts, "评论者：") || strings.Contains(texts, "〔评论〕") {
+		t.Fatalf("no-comment dialog mentions commenters or comment basis:\n%s", texts)
+	}
+	if !tt.HasText("AI 观点") || !tt.HasText("稳定但见顶。") {
+		t.Fatalf("no-comment dialog lost the topic-based AI view:\n%s", texts)
+	}
+}
+
+func TestAISummaryDialogLoadingAndErrorStates(t *testing.T) {
+	loading := &TopicWindow{
+		aiOpen:    true,
+		aiLoading: true,
+		topic:     &api.TopicInfo{ID: 10, Title: "加载中的主题"},
+	}
+	tt := ui.NewTester(loading.aiSummaryModal, 900, 720)
+	tt.Frame()
+	for _, want := range []string{"AI 总结", "正在总结主题与评论", "重新生成", "关闭"} {
+		if !tt.HasText(want) {
+			t.Errorf("loading dialog texts missing %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("模型自己的判断") || tt.HasText("反面条件") || tt.HasText("〔主题〕") {
+		t.Errorf("loading dialog should not show an AI view: %q", tt.Texts())
+	}
+
+	failed := &TopicWindow{
+		aiOpen: true,
+		aiErr:  "AI 总结失败：测试错误，请重新生成。",
+		topic:  &api.TopicInfo{ID: 11, Title: "失败的主题"},
+	}
+	tt = ui.NewTester(failed.aiSummaryModal, 900, 720)
+	tt.Frame()
+	for _, want := range []string{"AI 总结", "测试错误", "重试", "关闭"} {
+		if !tt.HasText(want) {
+			t.Errorf("error dialog texts missing %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("AI 观点") || tt.HasText("模型自己的判断") {
+		t.Errorf("error dialog should not show an AI view: %q", tt.Texts())
+	}
+}
+
+func TestAISummaryDialogDragClampsAndDoubleClickRecenters(t *testing.T) {
+	newWindow := func() *TopicWindow {
+		return &TopicWindow{
+			aiOpen:       true,
+			aiReplyCount: 1,
+			topic:        &api.TopicInfo{ID: 12, Title: "可拖动的主题"},
+			aiSummary: &aiSummaryResult{
+				Verdict:       aiSummaryVerdict{Conclusion: "先面试试水，别裸辞"},
+				TopicPoints:   []aiSummaryPoint{{Lead: "现状", Text: "稳中见顶。"}},
+				CommentPoints: []aiSummaryCommentPoint{{Lead: "提醒", Text: "问清融资与期权。"}},
+				AIView:        func() *aiSummaryView { v := validTestAIView(); return &v }(),
+			},
+		}
+	}
+
+	tw := newWindow()
+	tt := ui.NewTester(tw.aiSummaryModal, 1440, 900)
+	tt.Frame()
+	if tw.aiPosSet {
+		t.Fatal("dialog should start centered, not dragged")
+	}
+	header, ok := tt.Find("拖动标题栏")
+	if !ok {
+		t.Fatalf("drag header not found in labels: %q", tt.Texts())
+	}
+	if tw.aiPosSet {
+		t.Fatal("header label should not move the dialog by itself")
+	}
+	baseX, baseY := tw.aiSummaryPosition(aiSummaryPanelWidth, aiSummaryPanelHeight, 1440, 900)
+	if baseX != 330 || baseY != 110 {
+		t.Fatalf("centered position = (%v, %v), want (330, 110)", baseX, baseY)
+	}
+	centerX, centerY := header.X+header.W/2, header.Y+header.H/2
+	tt.Press(centerX, centerY)
+	tt.Move(centerX+100, centerY+60)
+	tt.Release(centerX+100, centerY+60)
+	tt.Frame()
+	if !tw.aiPosSet {
+		t.Fatal("dragging the header did not mark a custom position")
+	}
+	if absF(tw.aiPosX-(baseX+100)) > 1 || absF(tw.aiPosY-(baseY+60)) > 1 {
+		t.Fatalf("dragged position = (%v, %v), want (%v, %v)", tw.aiPosX, tw.aiPosY, baseX+100, baseY+60)
+	}
+
+	// A drag beyond the window edge clamps to the 10 DIP margin.
+	header, ok = tt.Find("拖动标题栏")
+	if !ok {
+		t.Fatalf("drag header not found after drag: %q", tt.Texts())
+	}
+	centerX, centerY = header.X+header.W/2, header.Y+header.H/2
+	tt.Press(centerX, centerY)
+	tt.Move(5, 5)
+	tt.Release(5, 5)
+	tt.Frame()
+	if tw.aiPosX != aiSummaryEdgeMargin || tw.aiPosY != aiSummaryEdgeMargin {
+		t.Fatalf("clamped position = (%v, %v), want (%v, %v)", tw.aiPosX, tw.aiPosY,
+			aiSummaryEdgeMargin, aiSummaryEdgeMargin)
+	}
+
+	// Double-clicking the header recenters the dialog.
+	header, ok = tt.Find("拖动标题栏")
+	if !ok {
+		t.Fatalf("drag header not found after clamp: %q", tt.Texts())
+	}
+	centerX, centerY = header.X+header.W/2, header.Y+header.H/2
+	tt.ClickAt(centerX, centerY)
+	tt.ClickAt(centerX, centerY)
+	tt.Frame()
+	if tw.aiPosSet {
+		t.Fatalf("double-click did not reset the centered position: posSet=%v", tw.aiPosSet)
+	}
+	left, top := tw.aiSummaryPosition(aiSummaryPanelWidth, aiSummaryPanelHeight, 1440, 900)
+	if left != 330 || top != 110 {
+		t.Fatalf("recentered position = (%v, %v), want (330, 110)", left, top)
+	}
+
+	// Dragging inside the content or clicking blank content neither moves the
+	// dialog nor closes it; a click on the backdrop does close it.
+	tw2 := newWindow()
+	tt2 := ui.NewTester(tw2.aiSummaryModal, 900, 720)
+	tt2.Frame()
+	tt2.Press(300, 300)
+	tt2.Move(350, 340)
+	tt2.Release(350, 340)
+	tt2.Frame()
+	if tw2.aiPosSet {
+		t.Fatal("dragging in the content area moved the dialog")
+	}
+	if !tw2.aiOpen {
+		t.Fatal("pressing inside the dialog closed it")
+	}
+	tt2.ClickAt(5, 5)
+	tt2.Frame()
+	if tw2.aiOpen {
+		t.Fatal("clicking the backdrop did not close the dialog")
+	}
+
+	// The header's close button stays clickable (the drag surface does not
+	// swallow it). While loading, the header remains draggable.
+	tw3 := newWindow()
+	tt3 := ui.NewTester(tw3.aiSummaryModal, 900, 720)
+	tt3.Frame()
+	if err := tt3.Click("关闭 AI 总结"); err != nil {
+		t.Fatalf("click header close: %v", err)
+	}
+	tt3.Frame()
+	if tw3.aiOpen {
+		t.Fatal("clicking the header close button left the dialog open")
+	}
+
+	loading := &TopicWindow{
+		aiOpen:    true,
+		aiLoading: true,
+		topic:     &api.TopicInfo{ID: 14, Title: "加载中可拖动"},
+	}
+	tt4 := ui.NewTester(loading.aiSummaryModal, 1440, 900)
+	tt4.Frame()
+	header, ok = tt4.Find("拖动标题栏")
+	if !ok {
+		t.Fatalf("loading header not found: %q", tt4.Texts())
+	}
+	centerX, centerY = header.X+header.W/2, header.Y+header.H/2
+	tt4.Press(centerX, centerY)
+	tt4.Move(centerX-80, centerY+40)
+	tt4.Release(centerX-80, centerY+40)
+	tt4.Frame()
+	if !loading.aiPosSet || absF(loading.aiPosX-250) > 1 || absF(loading.aiPosY-150) > 1 {
+		t.Fatalf("loading drag position = (%v, %v) set=%v, want (250, 150)", loading.aiPosX, loading.aiPosY, loading.aiPosSet)
+	}
+}
+
+func absF(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func TestAISummaryDialogNarrowOrderAndPalette(t *testing.T) {
+	dark := aiSummaryPaletteFor(true)
+	light := aiSummaryPaletteFor(false)
+	if dark.bg != ui.Hex("#151413") || dark.accent != ui.Hex("#f08466") ||
+		dark.header != ui.Hex("#1e1c1a") || dark.margin != ui.Hex("#1f1d1a") {
+		t.Errorf("C2 dark palette drifted: %+v", dark)
+	}
+	if light.bg != ui.Hex("#f3eee2") || light.accent != ui.Hex("#875a15") ||
+		light.header != ui.Hex("#e9e3d4") || light.margin != ui.Hex("#ece6d7") ||
+		light.primaryBg != ui.Hex("#241e16") || light.primaryText != ui.Hex("#f6f2e8") {
+		t.Errorf("C3 light palette drifted: %+v", light)
+	}
+
+	view := validTestAIView()
+	tw := &TopicWindow{
+		aiOpen:       true,
+		aiReplyCount: 2,
+		topic:        &api.TopicInfo{ID: 13, Title: "窄窗口主题", Node: &api.NodeInfo{Title: "职场话题"}},
+		aiSummary: &aiSummaryResult{
+			Verdict:       aiSummaryVerdict{Conclusion: "先面试试水，别裸辞"},
+			TopicPoints:   []aiSummaryPoint{{Lead: "现状", Text: "稳中见顶。"}},
+			CommentPoints: []aiSummaryCommentPoint{{Lead: "提醒", Text: "问清融资与期权。", Commenters: []string{"alice"}}},
+			AIView:        &view,
+		},
+	}
+	tt := ui.NewTester(tw.aiSummaryModal, 600, 900)
+	tt.SetDark(true)
+	tt.Frame()
+	texts := strings.Join(tt.Texts(), "\n")
+	for _, want := range []string{"AI 总结", "先看结论", "AI 观点", "主题摘要", "评论要点", "先留后动", "重新生成", "关闭"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("narrow dialog texts missing %q:\n%s", want, texts)
+		}
+	}
+	if strings.Contains(texts, "参数错误") {
+		t.Fatalf("unexpected texts: %s", texts)
+	}
+	var order []string
+	for _, name := range []string{"先看结论", "AI 观点", "主题摘要", "评论要点"} {
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("narrow dialog label %q not found in %q", name, tt.Texts())
+		}
+		order = append(order, name)
+		if name == "主题摘要" || name == "评论要点" {
+			for _, prev := range []string{"先看结论", "AI 观点"} {
+				pr, _ := tt.Find(prev)
+				if pr.Y >= r.Y {
+					t.Errorf("narrow order: %q (y=%v) should be above %q (y=%v)", prev, pr.Y, name, r.Y)
+				}
+			}
+		}
+	}
+	if len(order) != 4 {
+		t.Fatalf("order = %v", order)
+	}
+}

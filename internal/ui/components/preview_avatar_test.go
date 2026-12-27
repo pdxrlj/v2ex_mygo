@@ -37,21 +37,21 @@ func TestRenderAvatarPreview(t *testing.T) {
 		ui.Column(c).Fill().Background(t.Background).Padding(22).Gap(20).Children(func() {
 			ui.Text(c, "顶部按钮 · 30px").FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-				avatarDisc(c, "vsitebon", img, 30)
-				avatarDisc(c, "vsitebon", nil, 30)
-				avatarDisc(c, "绝对派", nil, 30)
+				avatarSquare(c, "vsitebon", img, 30)
+				avatarSquare(c, "vsitebon", nil, 30)
+				avatarSquare(c, "绝对派", nil, 30)
 			})
 
 			ui.Text(c, "资料页 · 72px（有头像 / 占位）").FontSize(11).TextColor(t.TextMuted)
 			ui.Row(c).Gap(24).AlignItems(ui.Center).Children(func() {
-				avatarDisc(c, "vsitebon", img, 72)
+				avatarSquare(c, "vsitebon", img, 72)
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, "vsitebon").FontSize(22).FontWeight(700).TextColor(t.Text)
 					ui.Text(c, "加入于 2019-04-24").FontSize(12).TextColor(t.TextMuted)
 					ui.Text(c, "在 V2EX 打开主页 →").FontSize(12).TextColor(t.Accent)
 				})
-				avatarDisc(c, "vsitebon", nil, 72)
-				avatarDisc(c, "绝对派", nil, 72)
+				avatarSquare(c, "vsitebon", nil, 72)
+				avatarSquare(c, "绝对派", nil, 72)
 			})
 		})
 	}, 560, 260, 2)

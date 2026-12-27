@@ -22,18 +22,24 @@ func (v *View) historySnapshot() ([]repo.HistoryTopic, int) {
 	v.historyCacheMu.Lock()
 	defer v.historyCacheMu.Unlock()
 
-	if !v.historyLoaded {
-		v.historyLoaded = true
-		if v.HistoryRepo != nil {
-			if items, err := v.HistoryRepo.List(0); err == nil {
-				v.historyItems = items
-			} else {
-				v.historyItems = nil
-			}
-		}
-		v.historyGen++
-	}
+	v.loadHistoryLocked()
 	return v.historyItems, v.historyGen
+}
+
+// loadHistoryLocked fills the cached history rows once per cache generation.
+// Callers must hold historyCacheMu.
+func (v *View) loadHistoryLocked() {
+	if v.historyLoaded {
+		return
+	}
+	v.historyLoaded = true
+	v.historyItems = nil
+	if v.HistoryRepo != nil {
+		if items, err := v.HistoryRepo.List(0); err == nil {
+			v.historyItems = items
+		}
+	}
+	v.historyGen++
 }
 
 // invalidateHistoryCache drops the cached history so the next frame reads the
@@ -42,8 +48,35 @@ func (v *View) invalidateHistoryCache() {
 	v.historyCacheMu.Lock()
 	v.historyLoaded = false
 	v.historyItems = nil
+	v.historySet = nil
 	v.historyGen++
 	v.historyCacheMu.Unlock()
+}
+
+// readTopicOpacity is the opacity of a topic already opened in the browser
+// history: dim enough to skip past in a list, still legible on hover.
+const readTopicOpacity = 0.48
+
+// topicVisited reports whether the topic has been opened before, reading a
+// cached id set keyed by the history generation rather than scanning the
+// history slice for every row on screen.
+func (v *View) topicVisited(topicID int) bool {
+	if topicID < 1 {
+		return false
+	}
+	v.historyCacheMu.Lock()
+	defer v.historyCacheMu.Unlock()
+
+	v.loadHistoryLocked()
+	if v.historySet == nil || v.historySetGen != v.historyGen {
+		v.historySet = make(map[int]struct{}, len(v.historyItems))
+		for _, item := range v.historyItems {
+			v.historySet[item.TopicID] = struct{}{}
+		}
+		v.historySetGen = v.historyGen
+	}
+	_, ok := v.historySet[topicID]
+	return ok
 }
 
 // historyCount returns how many visits the cache holds.

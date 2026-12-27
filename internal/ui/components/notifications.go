@@ -548,7 +548,7 @@ func (v *View) notificationRow(c *ui.Context, n api.Notification) {
 	}
 
 	row.Children(func() {
-		ui.Avatar(c, actor, nil).Size(30, 30)
+		avatarSquare(c, actor, v.nodeAvatarBitmap(v.ProxyURL, n.Member.AvatarURL()), 30)
 
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {

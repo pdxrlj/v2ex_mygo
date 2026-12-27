@@ -347,50 +347,54 @@ func (v *View) topicRow(c *ui.Context, topic api.TopicInfo, author *api.MemberIn
 	}
 	avatarURL := author.AvatarURL()
 
-	ui.ButtonBase(c).FillWidth().
+	row := ui.ButtonBase(c).FillWidth().
 		Padding(8, 4).
 		Gap(10).
 		AlignItems(ui.Start).
-		Cursor(ui.CursorPointer).
-		Children(func() {
-			if avatarURL != "" {
-				ui.Avatar(c, author.Username,
-					v.nodeAvatarBitmap(v.ProxyURL, avatarURL)).Size(26, 26)
-			} else {
-				ui.Box(c).Size(26, 26).Radius(7).
-					Background(t.Surface).Center().
+		Cursor(ui.CursorPointer)
+	row.Children(func() {
+		if avatarURL != "" {
+			avatarSquare(c, author.Username,
+				v.nodeAvatarBitmap(v.ProxyURL, avatarURL), 26)
+		} else {
+			ui.Box(c).Size(26, 26).Radius(avatarSquareRadius(26)).
+				Background(t.Surface).Center().
+				Children(func() {
+					ui.Icon(c, icons.Topics).FontSize(13).TextColor(t.Accent)
+				})
+		}
+
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, meta).FontSize(11).
+					TextColor(t.TextMuted).SingleLine()
+				ui.Spacer(c)
+				ui.Box(c).Padding(1, 7).Radius(999).
+					Background(t.Surface).
 					Children(func() {
-						ui.Icon(c, icons.Topics).FontSize(13).TextColor(t.Accent)
+						ui.Text(c, strconv.Itoa(topic.Replies)).FontSize(10).
+							TextColor(t.Accent)
 					})
-			}
-
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, meta).FontSize(11).
-						TextColor(t.TextMuted).SingleLine()
-					ui.Spacer(c)
-					ui.Box(c).Padding(1, 7).Radius(999).
-						Background(t.Surface).
-						Children(func() {
-							ui.Text(c, strconv.Itoa(topic.Replies)).FontSize(10).
-								TextColor(t.Accent)
-						})
-				})
-
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
-					ui.Text(c, topic.Title).FontSize(13).FontWeight(600).
-						TextColor(t.Text).MaxLines(2).Grow(1)
-
-					if topic.LastReplyBy != "" {
-						ui.Text(c, "最后回复 "+topic.LastReplyBy).FontSize(11).
-							TextColor(t.TextMuted).SingleLine()
-					}
-				})
 			})
-		}).
-		OnClick(func() {
-			OpenTopicWindow(v, topic)
+
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+				ui.Text(c, topic.Title).FontSize(13).FontWeight(600).
+					TextColor(t.Text).MaxLines(2).Grow(1)
+
+				if topic.LastReplyBy != "" {
+					ui.Text(c, "最后回复 "+topic.LastReplyBy).FontSize(11).
+						TextColor(t.TextMuted).SingleLine()
+				}
+			})
 		})
+	})
+	// Already opened topics step back in the list so unread ones stand out.
+	if v.topicVisited(topic.ID) {
+		row = row.Opacity(readTopicOpacity)
+	}
+	row.OnClick(func() {
+		OpenTopicWindow(v, topic)
+	})
 }
 
 // plainText strips the HTML the API returns for fields such as a node's
@@ -706,6 +710,9 @@ func (v *View) memberTopicRow(c *ui.Context, topic api.TopicInfo) {
 		})
 	})
 
+	if v.topicVisited(topic.ID) {
+		row = row.Opacity(readTopicOpacity)
+	}
 	row.OnClick(func() {
 		OpenTopicWindow(v, topic)
 	})

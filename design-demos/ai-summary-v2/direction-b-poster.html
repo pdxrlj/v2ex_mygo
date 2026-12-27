@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 总结 v2 方向 B · 大字立场（海报式双栏）</title>
+<!--
+  方向 B：最佳设计师 Paula Scher（公共剧场大字 / 把字当图）→ 大字立场 · 海报式双栏。
+  假设：
+  - 桌面客户端深色主题里弹出一张 780×680 的米白 + 钴蓝印刷品；可按住顶部黑条拖动，双击复位。
+  - 左侧海报把 ai_view.stance 做成巨字主角，并放 headline / body / 三条理由 / counter；
+    右侧简报流负责主题上下文、先看结论、主题摘要、评论要点与底栏操作。
+  - 海报是套版色块，不是实物照片：无纸张纹理、无渐变；文案全为标注的原型示例文本。
+  - 正式实现时，「大字立场」列的 2 行巨字按 stance 字数自适应（2–4 字排两行，英文/更长时降到 60px）。
+-->
+<style>
+  :root {
+    --modal-safe-top: 0px;
+    --ink: #0c0c0e;
+    --paper: #f3efe4;
+    --paper-deep: #e7e1d2;
+    --cobalt: #1e3bff;
+    --yellow: #f4e64b;
+    --cream: #f6f1e4;
+    --body: #26231f;
+    --meta: #57534b;
+    --font: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    --cond: "Bahnschrift SemiBold Condensed", "Bahnschrift", "Microsoft YaHei UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; overflow: hidden; background: var(--paper); color: var(--body); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  button { font-family: inherit; }
+
+  /* ---------- dimmed topic window behind the modal ---------- */
+  .app { position: fixed; inset: 0; z-index: 1; background: #1b1b1f; color: #cfcfd6; display: flex; flex-direction: column; }
+  .app-top { height: 54px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 26px; border-bottom: 1px solid rgba(255,255,255,.07); font-size: 13px; }
+  .app-logo { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: #3b82f6; color: #fff; font-weight: 800; font-size: 14px; }
+  .app-name { font-weight: 700; color: #f0f0f2; }
+  .app-crumb { color: #a0a0ac; margin-left: 8px; }
+  .app-crumb b { color: #dcdce2; font-weight: 600; }
+  .app-top-actions { margin-left: auto; display: flex; gap: 18px; color: #a0a0ac; font-size: 14px; }
+  .app-cols { position: relative; flex: 1; min-height: 0; }
+  /* Real ghost text lives in the two side strips so it stays readable around the 780px modal;
+     the middle strip is a text-free skeleton that only shows if the modal is dragged away. */
+  .app-post { position: absolute; left: 30px; top: 26px; width: 272px; min-width: 0; }
+  .ghost-title { margin: 0 0 14px; font-size: 27px; line-height: 1.32; font-weight: 800; letter-spacing: -.015em; color: #e9e9ec; }
+  .ghost-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 9px; margin-bottom: 18px; font-size: 12.5px; color: #a0a0ac; }
+  .ghost-avatar { width: 30px; height: 30px; border-radius: 50%; background: #55555f; flex: none; }
+  .ghost-meta b { display: block; color: #d4d4da; font-weight: 650; font-size: 13px; }
+  .ghost-text { margin: 0 0 12px; font-size: 14px; line-height: 1.78; color: #b8b8c2; }
+  .ghost-replybox { margin-top: 18px; height: 112px; border-radius: 12px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.025); padding: 12px 14px; color: #9a9aa5; font-size: 12.5px; display: flex; flex-direction: column; justify-content: space-between; }
+  .ghost-replybox span:first-child { align-self: flex-start; }
+  .ghost-replybox span:last-child { align-self: flex-end; background: rgba(59,130,246,.32); color: #dbe8fb; font-size: 12.5px; font-weight: 600; padding: 6px 14px; border-radius: 8px; }
+  .app-replies { position: absolute; right: 30px; top: 26px; width: 282px; padding-left: 24px; border-left: 1px solid rgba(255,255,255,.07); min-width: 0; }
+  .ghost-replies-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+  .ghost-replies-head b { font-size: 14.5px; color: #e1e1e6; }
+  .ghost-replies-head span { font-size: 12.5px; color: #9a9aa5; }
+  .ghost-reply { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.055); }
+  .ghost-reply .ga { width: 26px; height: 26px; border-radius: 50%; background: #4b4b55; flex: none; margin-top: 2px; }
+  .ghost-reply .gb { flex: 1; min-width: 0; }
+  .ghost-reply .gr-head { display: flex; justify-content: space-between; font-size: 12px; color: #9a9aa5; margin-bottom: 5px; }
+  .ghost-reply .gr-head b { color: #d6d6dc; font-size: 12.5px; font-weight: 650; }
+  .ghost-reply p { margin: 0; font-size: 14px; line-height: 1.55; color: #b8b8c2; }
+  .app-skeleton { position: absolute; left: 336px; right: 336px; top: 30px; bottom: 0; overflow: hidden; padding: 0 26px; }
+  .sk-hero { height: 26px; width: 62%; border-radius: 6px; background: #2b2b33; margin-bottom: 12px; }
+  .sk-hero.short { width: 38%; margin-bottom: 20px; }
+  .sk-row { display: flex; align-items: flex-start; gap: 14px; padding: 15px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .sk-avatar { width: 32px; height: 32px; border-radius: 50%; background: #2c2c34; flex: none; }
+  .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 9px; padding-top: 3px; }
+  .sk-bar { height: 9px; border-radius: 5px; background: #27272e; width: 88%; }
+  .sk-bar.w40 { width: 40%; } .sk-bar.w55 { width: 55%; } .sk-bar.w70 { width: 70%; } .sk-bar.w80 { width: 80%; }
+  .scrim { position: fixed; inset: 0; z-index: 10; background: rgba(8, 8, 11, .66); -webkit-backdrop-filter: blur(2.5px) saturate(.82); backdrop-filter: blur(2.5px) saturate(.82); }
+
+  /* ---------- demo bar ---------- */
+  .demo-bar {
+    position: fixed; z-index: 40; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 3px; padding: 4px 5px 4px 12px; border-radius: 999px;
+    background: rgba(20, 20, 24, .92); border: 1px solid rgba(255,255,255,.14);
+    box-shadow: 0 10px 28px rgba(0,0,0,.36); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    font-size: 12.5px; white-space: nowrap;
+  }
+  .demo-bar .demo-label { color: #b4b4c0; font-weight: 650; padding-right: 8px; }
+  .demo-bar a { color: #c7c7d2; text-decoration: none; padding: 6px 10px; border-radius: 999px; transition: background .15s, color .15s; }
+  .demo-bar a:hover { background: rgba(255,255,255,.09); color: #fff; }
+  .demo-bar a.active { background: #f4f4f5; color: #18181b; font-weight: 700; }
+
+  /* ---------- draggable modal ---------- */
+  .modal-layer { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+  .modal {
+    position: fixed; left: 0; top: 0; width: 780px; height: 680px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px);
+    pointer-events: auto; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--paper); border: 1px solid var(--ink); border-radius: 5px;
+    box-shadow: 0 34px 90px rgba(0, 0, 0, .68), 0 6px 18px rgba(0, 0, 0, .46);
+    will-change: transform;
+  }
+  .modal.dragging { box-shadow: 0 46px 116px rgba(0, 0, 0, .76), 0 8px 22px rgba(0, 0, 0, .55); }
+
+  /* top black drag bar */
+  .win-head {
+    height: 42px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 15px;
+    background: var(--ink); color: var(--cream); cursor: grab; user-select: none; touch-action: none;
+  }
+  .modal.dragging .win-head { cursor: grabbing; }
+  .grip { display: grid; grid-template-columns: repeat(2, 3px); gap: 3px; flex: none; }
+  .grip i { width: 3px; height: 3px; border-radius: 50%; background: #96938b; }
+  .brand { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 800; letter-spacing: .02em; color: var(--cream); }
+  .brand svg { width: 15px; height: 15px; color: var(--yellow); flex: none; }
+  .model-chip { font-family: var(--cond); font-size: 13px; letter-spacing: .06em; color: #d9d5ca; border: 1px solid rgba(246,241,228,.34); padding: 1px 7px; border-radius: 2px; white-space: nowrap; }
+  .drag-hint { margin-left: auto; font-size: 12.5px; color: #b8b4aa; white-space: nowrap; }
+  .drag-hint i { font-style: normal; color: #8e8a80; margin-left: 6px; }
+  .icon-btn {
+    width: 29px; height: 29px; flex: none; display: grid; place-items: center; border: 1px solid transparent; border-radius: 3px;
+    background: transparent; color: #d9d5ca; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+  }
+  .icon-btn:hover { background: var(--yellow); color: var(--ink); border-color: var(--yellow); }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  /* split body */
+  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: 323px 1fr; }
+
+  /* left poster */
+  .poster {
+    position: relative; min-width: 0; overflow: hidden; display: flex; flex-direction: column;
+    background: var(--cobalt); color: var(--cream); padding: 17px 22px 18px 24px;
+  }
+  .poster-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ai-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; background: var(--yellow); color: var(--ink); font-size: 13px; font-weight: 900; letter-spacing: .05em; }
+  .poster-top .kind { font-size: 12.5px; color: #dfe4ff; font-weight: 600; letter-spacing: .02em; white-space: nowrap; }
+  .mega {
+    margin: 12px 0 0; font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-weight: 900;
+    font-size: 92px; line-height: .99; letter-spacing: -.055em; color: var(--cream);
+  }
+  .mega span { display: block; }
+  .mega .accent { color: var(--yellow); }
+  .poster-headline { margin: 11px 0 0; font-size: 19px; line-height: 1.4; font-weight: 800; letter-spacing: .005em; color: #fff; text-wrap: balance; }
+  .poster-body { margin: 6px 0 0; font-size: 14px; line-height: 1.58; color: #e3e7ff; }
+  .poster-reasons { margin-top: 10px; border-top: 1.5px solid rgba(12, 12, 14, .55); }
+  .poster-reason {
+    display: flex; align-items: baseline; gap: 7px; padding: 6px 0; border-bottom: 1.5px solid rgba(12, 12, 14, .55);
+    font-size: 14px; line-height: 1.45; color: #f1f3ff;
+  }
+  .poster-reason b { flex: none; width: 30px; font-size: 12.5px; font-weight: 900; color: var(--yellow); letter-spacing: .02em; }
+  .poster-reason span { flex: 1; min-width: 0; }
+  .poster-reason .basis { flex: none; font-size: 12.5px; line-height: 1.4; color: var(--cream); border: 1px solid rgba(246,241,228,.48); padding: 0 4px; border-radius: 2px; white-space: nowrap; }
+  .poster-spacer { flex: 1; min-height: 8px; }
+  .poster-footnote { margin: 0 0 8px; font-size: 12.5px; color: #dfe3ff; }
+  .counter {
+    background: var(--yellow); color: var(--ink); padding: 9px 11px 10px; border: 2px solid var(--ink);
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .counter b { display: block; font-size: 12.5px; font-weight: 900; letter-spacing: .08em; margin-bottom: 3px; }
+  .counter p { margin: 0; font-size: 14px; line-height: 1.5; font-weight: 650; color: #151412; }
+
+  /* right briefing */
+  .brief { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
+  .brief-scroll { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .brief-inner {
+    flex: 1; overflow-y: auto; padding: 14px 22px 12px 24px; scrollbar-width: thin; scrollbar-color: rgba(12,12,14,.34) transparent;
+    transition: opacity .18s ease;
+  }
+  .brief-inner::-webkit-scrollbar { width: 7px; }
+  .brief-inner::-webkit-scrollbar-thumb { background: rgba(12,12,14,.28); border-radius: 8px; }
+  .brief-kicker { display: flex; align-items: center; gap: 8px; font-family: var(--cond); font-size: 13px; letter-spacing: .1em; color: var(--cobalt); font-weight: 700; }
+  .brief-kicker::after { content: ""; flex: 1; height: 2px; background: var(--ink); }
+  .brief-title { margin: 6px 0 0; font-size: 23px; line-height: 1.22; font-weight: 900; letter-spacing: -.03em; color: var(--ink); }
+  .brief-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; margin-top: 5px; font-size: 12.5px; line-height: 1.4; color: var(--meta); }
+  .brief-meta .slash { color: #9a9488; }
+
+  .verdict { margin-top: 10px; padding-top: 8px; border-top: 2.5px solid var(--ink); }
+  .verdict-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 850; letter-spacing: .08em; color: var(--cobalt); }
+  .verdict-label::before { content: ""; width: 9px; height: 9px; background: var(--cobalt); }
+  .verdict-line { margin: 4px 0 0; font-size: 26px; line-height: 1.22; font-weight: 900; letter-spacing: -.025em; color: var(--ink); }
+  .verdict-line mark { background: var(--yellow); color: var(--ink); padding: 0 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .verdict-detail { margin: 4px 0 0; font-size: 14.5px; line-height: 1.5; color: #34312c; }
+
+  .sec { margin-top: 11px; }
+  .sec-head { display: flex; align-items: center; gap: 7px; padding-bottom: 5px; border-bottom: 1.5px solid var(--ink); }
+  .sec-idx { font-family: var(--cond); font-size: 13px; letter-spacing: .06em; color: var(--cobalt); font-weight: 700; }
+  .sec-title { font-size: 15px; font-weight: 850; letter-spacing: .01em; color: var(--ink); }
+  .sec-note { margin-left: auto; font-size: 12.5px; color: var(--meta); }
+  .toggle-btn {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 3px; padding: 2px 3px; border: 0; background: transparent;
+    color: var(--cobalt); font-size: 12.5px; font-weight: 750; cursor: pointer; border-radius: 2px;
+  }
+  .toggle-btn:hover { background: var(--yellow); color: var(--ink); }
+  .toggle-btn svg { width: 13px; height: 13px; transition: transform .18s ease; }
+  .modal.lean .toggle-btn svg { transform: rotate(90deg); }
+
+  .edit-list { margin-top: 6px; display: flex; flex-direction: column; gap: 5px; }
+  .edit-item { display: grid; grid-template-columns: 25px 1fr; gap: 6px; margin: 0; font-size: 14px; line-height: 1.56; color: #2c2925; }
+  .edit-item .n { font-family: var(--cond); font-size: 13px; line-height: 1.68; color: var(--cobalt); font-weight: 700; letter-spacing: .04em; }
+  .edit-item b { color: var(--ink); font-weight: 800; }
+  .edit-item .kw { font-weight: 800; color: var(--ink); background: linear-gradient(transparent 62%, rgba(244,230,75,.9) 62%); padding: 0 1px; }
+  .comment-list { margin-top: 6px; display: flex; flex-direction: column; gap: 5px; }
+  .modal.lean .comment-list { display: none; }
+  .modal.lean .comments-empty { display: block; }
+  .comments-empty { display: none; margin: 7px 0 0; font-size: 14px; line-height: 1.5; color: var(--meta); }
+
+  /* footer */
+  .brief-foot { flex: none; height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 18px 0 24px; border-top: 2.5px solid var(--ink); background: var(--paper); }
+  .disclaimer { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--meta); }
+  .btn {
+    height: 32px; padding: 0 12px; border-radius: 3px; border: 1.5px solid var(--ink); background: transparent; color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap;
+    transition: background .15s, color .15s, border-color .15s, opacity .15s;
+  }
+  .btn svg { width: 13px; height: 13px; }
+  .btn.ghost:hover { background: rgba(12,12,14,.08); }
+  .btn.primary { background: var(--ink); color: var(--cream); }
+  .btn.primary:hover { background: var(--cobalt); border-color: var(--cobalt); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+
+  /* loading veil over the briefing column only */
+  .loading-veil {
+    position: absolute; inset: 0; z-index: 5; display: none; place-items: center;
+    background: rgba(243, 239, 228, .86);
+  }
+  .modal.is-loading .loading-veil { display: grid; }
+  .modal.is-loading .brief-inner { pointer-events: none; }
+  .loading-box { display: inline-flex; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 750; color: var(--ink); }
+  .spinner { width: 17px; height: 17px; border-radius: 50%; border: 2.5px solid rgba(12,12,14,.2); border-top-color: var(--cobalt); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .reopen {
+    position: fixed; z-index: 25; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    height: 40px; padding: 0 18px; border-radius: 4px; border: 2px solid var(--ink);
+    background: var(--yellow); color: var(--ink); font-size: 14px; font-weight: 800; cursor: pointer;
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  .reopen[hidden], .modal-layer[hidden] { display: none; }
+
+  /* narrow window fallback */
+  @media (max-width: 900px) {
+    .app-replies, .app-skeleton { display: none; }
+    .app-post { left: 24px; top: 20px; width: 250px; }
+    .ghost-title { font-size: 24px; }
+  }
+  @media (max-width: 700px) {
+    :root { --modal-safe-top: 56px; }
+    .demo-bar .demo-label { display: none; }
+    .demo-bar a { padding: 6px 8px; }
+    .modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px); height: calc(100vh - 16px - var(--modal-safe-top)); max-height: calc(100vh - 16px - var(--modal-safe-top)); overflow-y: auto; display: block; }
+    .win-head { position: sticky; top: 0; z-index: 8; }
+    .icon-btn { margin-left: auto; }
+    .drag-hint, .model-chip { display: none; }
+    .body { grid-template-columns: 1fr; }
+    .poster { padding: 14px 18px 18px; }
+    .mega { font-size: 64px; margin-top: 8px; }
+    .mega span { display: inline; }
+    .mega span + span { margin-left: 6px; }
+    .poster-spacer { display: none; }
+    .poster-footnote { margin-top: 12px; }
+    .brief-inner { overflow: visible; padding: 14px 18px 12px; }
+    .brief-foot { height: auto; padding: 9px 18px; flex-wrap: wrap; row-gap: 8px; }
+    .disclaimer { flex-basis: 100%; }
+    .loading-veil { position: fixed; }
+  }
+</style>
+</head>
+<body>
+  <div class="app" aria-hidden="true">
+    <div class="app-top">
+      <div class="app-logo">V</div>
+      <span class="app-name">V2EX</span>
+      <span class="app-crumb">全部节点 › 职场话题 › <b>主题详情 #1264803</b></span>
+      <div class="app-top-actions"><span>←</span><span>☀</span><span>—</span><span>□</span><span>×</span></div>
+    </div>
+    <div class="app-cols">
+      <article class="app-post">
+        <h1 class="ghost-title">工作困境，该何去何从(二)</h1>
+        <div class="ghost-meta">
+          <span class="ghost-avatar"></span>
+          <div><b>楼主</b><span>2026-12-18 09:42</span></div>
+          <span style="margin-left:8px">职场话题</span><span>87 回复</span>
+        </div>
+        <p class="ghost-text">在现在这家公司待了五年，业务稳定、同事也好相处，但薪资和成长空间都基本看到头了。最近拿到一个创业公司的机会，涨薪不少，只是加班强度、业务前景和稳定性都还是未知数。</p>
+        <p class="ghost-text">家里有房贷，孩子明年上小学。和爱人商量了几个晚上也没得出结论。如果是你，会怎么选？</p>
+        <p class="ghost-text">补充：新公司给了两周考虑时间，下周五之前要答复。</p>
+        <div class="ghost-replybox">
+          <span style="display:block">写下你的回复… 支持 Markdown</span>
+          <span>发表评论</span>
+        </div>
+      </article>
+      <aside class="app-replies">
+        <div class="ghost-replies-head"><b>全部回复（87）</b><span>已加载 40 条</span></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #1</b><span>1 天前</span></div><p>先别裸辞，骑驴找马。去面几家看看自己到底值多少钱，再决定要不要接这个 offer。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #2</b><span>1 天前</span></div><p>有房贷有孩子，先算家庭现金流，至少留够 6 到 12 个月生活费再谈变化。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #3</b><span>1 天前</span></div><p>30 岁以后机会窗口确实在收窄，但冲动跳进创业公司风险也大，先问清融资和期权。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #4</b><span>22 小时前</span></div><p>我当年就是裸辞，休了两个月整个人都松了，不过那时候没有房贷。</p></div></div>
+        <div class="ghost-reply"><span class="ga"></span><div class="gb"><div class="gr-head"><b>回复 #5</b><span>21 小时前</span></div><p>别只看涨薪数字，问清楚真实加班情况，还有期权到底怎么兑现。</p></div></div>
+      </aside>
+      <div class="app-skeleton">
+        <div class="sk-hero"></div>
+        <div class="sk-hero short"></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w40"></div><div class="sk-bar"></div><div class="sk-bar w70"></div></div></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w55"></div><div class="sk-bar w80"></div></div></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w40"></div><div class="sk-bar"></div><div class="sk-bar w55"></div></div></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w55"></div><div class="sk-bar w70"></div></div></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w40"></div><div class="sk-bar w80"></div></div></div>
+        <div class="sk-row"><span class="sk-avatar"></span><div class="sk-lines"><div class="sk-bar w55"></div><div class="sk-bar"></div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="scrim" aria-hidden="true"></div>
+
+  <nav class="demo-bar" aria-label="原型方向切换">
+    <span class="demo-label">AI 总结 v2</span>
+    <a href="direction-a-triptych.html">A 三联对照</a>
+    <a class="active" href="direction-b-poster.html">B 大字立场</a>
+    <a href="direction-c-marginalia.html">C 页边研判</a>
+    <a href="thumbs.html">六格缩略图</a>
+  </nav>
+
+  <div class="modal-layer" id="modalLayer">
+    <section class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+      <!-- drag handle -->
+      <header class="win-head" id="dragHandle" title="按住拖动弹窗，双击回到屏幕中央">
+        <span class="grip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="brand" id="aiTitle">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l1.9 5.5c.2.6.7 1.1 1.3 1.3l5.5 1.9-5.5 1.9c-.6.2-1.1.7-1.3 1.3L12 20l-1.9-5.5c-.2-.6-.7-1.1-1.3-1.3L3.3 11.3l5.5-1.9c.6-.2 1.1-.7 1.3-1.3L12 2.6z"/><path d="M19.2 16.4l.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6.6-1.7z"/></svg>
+          AI 总结
+        </span>
+        <span class="model-chip">glm-5.3</span>
+        <span class="drag-hint">按住标题栏拖动<i>双击复位</i></span>
+        <button class="icon-btn" id="closeIcon" type="button" aria-label="关闭 AI 总结">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+
+      <div class="body">
+        <!-- left poster: AI 观点 -->
+        <aside class="poster" aria-label="AI 观点">
+          <div class="poster-top">
+            <span class="ai-tag">AI 观点</span>
+            <span class="kind">AI 自己的判断</span>
+          </div>
+          <div class="mega"><span>先留</span><span class="accent">后动</span></div>
+          <p class="poster-headline">别急着裸辞，先把自己放到市场上定价</p>
+          <p class="poster-body">你的困境不是「走还是留」，而是还没拿到外面的真实报价。先面试、拿 offer，再决定要不要走。</p>
+          <div class="poster-reasons">
+            <div class="poster-reason"><b>筹码</b><span>先面试，用 offer 校准身价</span><span class="basis">评论</span></div>
+            <div class="poster-reason"><b>底线</b><span>先攒够 6–12 个月缓冲</span><span class="basis">主题+评论</span></div>
+            <div class="poster-reason"><b>窗口</b><span>同步跑面试与副业，别掀桌</span><span class="basis">评论</span></div>
+          </div>
+          <div class="poster-spacer"></div>
+          <p class="poster-footnote">基于主题正文与 40 条已加载评论</p>
+          <div class="counter">
+            <b>反面条件 / 何时反转</b>
+            <p>健康受损，或新机会能覆盖 12 个月以上家庭支出时，优先离开。</p>
+          </div>
+        </aside>
+
+        <!-- right briefing: 整理对话 -->
+        <div class="brief">
+          <div class="brief-scroll">
+            <div class="brief-inner" id="briefInner">
+              <div class="brief-kicker">整理对话 BRIEF</div>
+              <h2 class="brief-title">工作困境，该何去何从(二)</h2>
+              <div class="brief-meta">
+                <span>职场话题</span><span class="slash">/</span><span>已加载 40 条评论</span><span class="slash">/</span><span>原型示例文本，不代表原帖事实</span>
+              </div>
+
+              <section class="verdict" aria-label="先看结论">
+                <span class="verdict-label">先看结论</span>
+                <p class="verdict-line">先面试试水，<mark>别裸辞</mark></p>
+                <p class="verdict-detail">用真实 offer 判断去留，再决定要不要离开。</p>
+              </section>
+
+              <section class="sec" aria-label="主题摘要">
+                <div class="sec-head"><span class="sec-idx">01</span><span class="sec-title">主题摘要</span><span class="sec-note">来自正文与补充</span></div>
+                <div class="edit-list">
+                  <p class="edit-item"><span class="n">A</span><span><b>现状：</b>稳定但见顶，薪资与成长空间有限，留下不甘心。</span></p>
+                  <p class="edit-item"><span class="n">B</span><span><b>变量：</b>创业公司<span class="kw">涨薪可观</span>，但加班强度、业务前景和稳定性未知。</span></p>
+                  <p class="edit-item"><span class="n">C</span><span><b>约束：</b>房贷与家庭责任摆在眼前，不能只看个人意愿。</span></p>
+                </div>
+              </section>
+
+              <section class="sec" aria-label="评论要点">
+                <div class="sec-head">
+                  <span class="sec-idx">02</span><span class="sec-title">评论要点</span>
+                  <button class="toggle-btn" id="toggleComments" type="button" aria-expanded="true" aria-label="收起评论要点">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                    <span id="toggleText">收起评论要点</span>
+                  </button>
+                </div>
+                <div class="comment-list" id="commentList">
+                  <p class="edit-item"><span class="n">A</span><span><b>先面试，别裸辞：</b>先更新简历、出去聊几家，用真实 offer 判断自己的市场价值。</span></p>
+                  <p class="edit-item"><span class="n">B</span><span><b>底线：</b>先算清家庭现金流，至少备足 <span class="kw">6–12 个月</span>生活费，再谈变化。</span></p>
+                  <p class="edit-item"><span class="n">C</span><span><b>时机之争：</b>30 岁后窗口收窄该趁早冲，还是稳住主业同步跑副业？两派各执一词。</span></p>
+                  <p class="edit-item"><span class="n">D</span><span><b>提醒：</b>问清融资、期权兑现和真实加班，别只被涨薪数字吸引。</span></p>
+                </div>
+                <p class="comments-empty">已收起 4 条评论要点，点击「展开评论要点」查看。</p>
+              </section>
+            </div>
+            <div class="loading-veil" role="status" aria-live="polite">
+              <div class="loading-box"><span class="spinner" aria-hidden="true"></span>正在重新整理对话与 AI 观点…</div>
+            </div>
+          </div>
+
+          <footer class="brief-foot">
+            <span class="disclaimer">内容由 AI 生成，仅供参考。演示用示例文本</span>
+            <button class="btn ghost" id="regenBtn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/></svg>
+              <span id="regenText">重新生成</span>
+            </button>
+            <button class="btn primary" id="closeBtn" type="button">关闭</button>
+          </footer>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <button class="reopen" id="reopenBtn" type="button" hidden>打开 AI 总结弹窗</button>
+
+  <script>
+    (function () {
+      var modal = document.getElementById('modal');
+      var layer = document.getElementById('modalLayer');
+      var handle = document.getElementById('dragHandle');
+      var reopen = document.getElementById('reopenBtn');
+      var regen = document.getElementById('regenBtn');
+      var regenText = document.getElementById('regenText');
+      var toggle = document.getElementById('toggleComments');
+      var toggleText = document.getElementById('toggleText');
+      var timer = null;
+
+      /* drag: pointer events, clamped to viewport, double-click resets */
+      var EDGE = 10;
+      var pos = { x: 0, y: 0 };
+      var drag = null;
+      function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+      function applyPos() { modal.style.transform = 'translate3d(' + pos.x + 'px,' + pos.y + 'px,0)'; }
+      function bounds() {
+        var r = modal.getBoundingClientRect();
+        var top = EDGE + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--modal-safe-top')) || 0);
+        return {
+          minX: EDGE, maxX: Math.max(EDGE, window.innerWidth - r.width - EDGE),
+          minY: top, maxY: Math.max(top, window.innerHeight - r.height - EDGE)
+        };
+      }
+      function reclamp() {
+        var b = bounds();
+        pos.x = clamp(pos.x, b.minX, b.maxX);
+        pos.y = clamp(pos.y, b.minY, b.maxY);
+        applyPos();
+      }
+      function center() {
+        var r = modal.getBoundingClientRect();
+        pos.x = Math.round((window.innerWidth - r.width) / 2);
+        pos.y = Math.round((window.innerHeight - r.height) / 2);
+        reclamp();
+      }
+      handle.addEventListener('pointerdown', function (e) {
+        if (e.button !== undefined && e.button !== 0) return;
+        if (e.target.closest('button, a')) return;
+        e.preventDefault();
+        drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, baseX: pos.x, baseY: pos.y };
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        modal.classList.add('dragging');
+      });
+      handle.addEventListener('pointermove', function (e) {
+        if (!drag || e.pointerId !== drag.id) return;
+        var b = bounds();
+        pos.x = clamp(drag.baseX + (e.clientX - drag.startX), b.minX, b.maxX);
+        pos.y = clamp(drag.baseY + (e.clientY - drag.startY), b.minY, b.maxY);
+        applyPos();
+      });
+      function endDrag(e) { if (!drag || (e && e.pointerId !== drag.id)) return; drag = null; modal.classList.remove('dragging'); }
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+      handle.addEventListener('lostpointercapture', function () { endDrag(); });
+      handle.addEventListener('dblclick', function (e) { if (e.target.closest('button, a')) return; center(); });
+      window.addEventListener('resize', function () { if (!layer.hidden) reclamp(); });
+
+      /* actions */
+      function open() { layer.hidden = false; reopen.hidden = true; reclamp(); }
+      function close() { layer.hidden = true; reopen.hidden = false; }
+      function regenerate() {
+        if (timer) return;
+        modal.classList.add('is-loading');
+        modal.setAttribute('aria-busy', 'true');
+        regen.disabled = true;
+        regenText.textContent = '正在整理…';
+        timer = setTimeout(function () {
+          modal.classList.remove('is-loading');
+          modal.removeAttribute('aria-busy');
+          regen.disabled = false;
+          regenText.textContent = '重新生成';
+          timer = null;
+        }, 950);
+      }
+      function toggleComments() {
+        var lean = modal.classList.toggle('lean');
+        toggle.setAttribute('aria-expanded', lean ? 'false' : 'true');
+        toggle.setAttribute('aria-label', lean ? '展开评论要点' : '收起评论要点');
+        toggleText.textContent = lean ? '展开评论要点' : '收起评论要点';
+      }
+
+      document.getElementById('closeIcon').addEventListener('click', close);
+      document.getElementById('closeBtn').addEventListener('click', close);
+      reopen.addEventListener('click', open);
+      regen.addEventListener('click', regenerate);
+      toggle.addEventListener('click', toggleComments);
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !layer.hidden) close(); });
+
+      center();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () { if (!drag) center(); });
+      }
+    })();
+  </script>
+</body>
+</html>

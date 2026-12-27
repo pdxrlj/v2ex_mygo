@@ -376,10 +376,10 @@ func (v *View) historyRow(c *ui.Context, item repo.HistoryTopic) {
 		// The poster's avatar leads the row, with a themed fallback when the
 		// API carried no picture.
 		if item.AvatarURL != "" {
-			ui.Avatar(c, item.MemberName,
-				v.nodeAvatarBitmap(v.ProxyURL, item.AvatarURL)).Size(30, 30)
+			avatarSquare(c, item.MemberName,
+				v.nodeAvatarBitmap(v.ProxyURL, item.AvatarURL), 30)
 		} else {
-			ui.Box(c).Size(30, 30).Radius(8).
+			ui.Box(c).Size(30, 30).Radius(avatarSquareRadius(30)).
 				Background(t.Accent.Alpha(0.12)).Center().
 				Children(func() {
 					ui.Icon(c, icons.History).FontSize(15).TextColor(t.Accent)

@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 总结弹窗 v2 · 六个候选缩略图</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    width: 1440px; height: 952px; overflow: hidden;
+    background: #0e0e11; color: #f4f4f5;
+    font-family: "Microsoft YaHei UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .board { width: 1440px; height: 952px; padding: 24px 40px 26px; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .kicker { font-size: 12px; color: #8f8f9b; letter-spacing: .08em; margin-bottom: 5px; }
+  h1 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 800; letter-spacing: -.01em; }
+  header p { margin: 0; max-width: 620px; font-size: 12.5px; line-height: 1.65; color: #a3a3ae; text-align: right; }
+  .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 14px 16px; }
+  .cell { background: #16161a; border: 1px solid rgba(255,255,255,.075); border-radius: 14px; padding: 12px 14px 13px; display: flex; flex-direction: column; min-height: 0; }
+  .c-head { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .num { font-family: "Bahnschrift", "Cascadia Mono", monospace; font-size: 12px; color: #7d7d89; letter-spacing: .04em; }
+  .src { font-size: 12.5px; font-weight: 650; color: #e4e4e7; overflow: hidden; text-overflow: ellipsis; }
+  .pick { margin-left: auto; font-size: 11.5px; font-weight: 700; color: #93c5fd; background: rgba(96,165,250,.13); border: 1px solid rgba(96,165,250,.22); padding: 2px 7px; border-radius: 999px; flex: none; }
+  .alt { margin-left: auto; font-size: 11.5px; color: #777783; flex: none; }
+  .stage { margin-top: 10px; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; position: relative; background: #0b0b0e; display: grid; place-items: center; }
+  .frame { width: 398px; height: 252px; position: relative; overflow: hidden; }
+
+  /* 01 · Paula Scher */
+  .p1 { background: #f2eee3; color: #111; display: flex; flex-direction: column; border-radius: 3px; box-shadow: 0 16px 36px rgba(0,0,0,.5); }
+  .p1 .bar { height: 24px; background: #0c0c0e; color: #f2eee3; display: flex; align-items: center; gap: 7px; padding: 0 10px; font-size: 10.5px; font-weight: 650; flex: none; }
+  .p1 .grip { display: grid; grid-template-columns: repeat(2, 3px); gap: 2px; opacity: .7; }
+  .p1 .grip i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+  .p1 .bar .x { margin-left: auto; font-size: 12px; }
+  .p1 .cols { flex: 1; display: grid; grid-template-columns: 43% 57%; min-height: 0; }
+  .p1 .poster { background: #1f3cff; color: #f4f0e6; padding: 11px 12px 10px; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+  .p1 .tag { display: inline-flex; align-self: flex-start; background: #f3e64b; color: #0c0c0e; font-size: 9px; font-weight: 800; padding: 2px 5px; letter-spacing: .04em; }
+  .p1 .mega { margin-top: 9px; font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif; font-weight: 900; font-size: 46px; line-height: .93; letter-spacing: -.05em; }
+  .p1 .mega span { display: block; }
+  .p1 .poster .hl { margin-top: 9px; font-size: 11.5px; font-weight: 800; line-height: 1.35; }
+  .p1 .poster .bd { margin-top: 5px; font-size: 9.5px; line-height: 1.55; color: #dfe4ff; }
+  .p1 .counter { margin-top: auto; background: #f3e64b; color: #0c0c0e; padding: 6px 7px; font-size: 9px; line-height: 1.45; font-weight: 600; }
+  .p1 .brief { padding: 11px 13px 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .p1 .ctx { font-size: 11.5px; font-weight: 800; line-height: 1.3; }
+  .p1 .meta { margin-top: 3px; font-size: 8.5px; color: #5e5a52; }
+  .p1 .vlabel { margin-top: 10px; font-family: "Bahnschrift", monospace; font-size: 8.5px; font-weight: 700; letter-spacing: .1em; color: #1f3cff; }
+  .p1 .verdict { margin-top: 3px; font-size: 17px; font-weight: 900; line-height: 1.15; letter-spacing: -.02em; }
+  .p1 .verdict mark { background: #f3e64b; padding: 0 2px; }
+  .p1 .rule { height: 2px; background: #111; margin: 9px 0 7px; }
+  .p1 .sec { font-size: 10px; font-weight: 800; margin-bottom: 4px; }
+  .p1 .li { font-size: 9.5px; line-height: 1.5; color: #302e2a; padding-left: 12px; position: relative; margin-bottom: 3px; }
+  .p1 .li b { font-weight: 800; color: #111; }
+  .p1 .li::before { content: attr(data-n); position: absolute; left: 0; top: 0; font-family: "Bahnschrift", monospace; font-size: 8.5px; font-weight: 700; color: #1f3cff; }
+
+  /* 02 · Tufte */
+  .p2 { background: #171513; color: #ece7dc; border-radius: 6px; display: flex; flex-direction: column; border: 1px solid rgba(236,231,220,.12); box-shadow: 0 16px 36px rgba(0,0,0,.5); }
+  .p2 .bar { height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 13px; border-bottom: 1px solid rgba(236,231,220,.12); font-size: 10px; color: #a79f90; flex: none; }
+  .p2 .bar b { font-family: "Noto Serif SC", "SimSun", serif; font-size: 11px; color: #ece7dc; }
+  .p2 .grip { display: grid; grid-template-columns: repeat(2, 3px); gap: 2px; margin-right: 2px; }
+  .p2 .grip i { width: 3px; height: 3px; border-radius: 50%; background: #8e8779; }
+  .p2 .bar .x { margin-left: auto; color: #b8b0a2; }
+  .p2 .cols { flex: 1; display: grid; grid-template-columns: 65% 35%; min-height: 0; }
+  .p2 .main { padding: 12px 16px 10px 15px; display: flex; flex-direction: column; overflow: hidden; }
+  .p2 .ttl { font-family: "Noto Serif SC", "SimSun", serif; font-size: 14px; font-weight: 700; line-height: 1.25; }
+  .p2 .meta { font-size: 8.5px; color: #a79f90; margin-top: 4px; }
+  .p2 .eyebrow { margin-top: 11px; display: flex; align-items: center; gap: 6px; font-size: 8.5px; letter-spacing: .12em; color: #e0b25e; }
+  .p2 .eyebrow::after { content: ""; flex: 1; height: 1px; background: rgba(224,178,94,.35); }
+  .p2 .verdict { margin-top: 5px; font-family: "Noto Serif SC", "SimSun", serif; font-size: 23px; font-weight: 700; line-height: 1.22; letter-spacing: -.01em; }
+  .p2 .verdict em { font-style: normal; color: #e0b25e; }
+  .p2 .detail { margin-top: 4px; font-size: 9.5px; line-height: 1.55; color: #c9c2b5; }
+  .p2 .hr { height: 1px; background: rgba(236,231,220,.12); margin: 9px 0 7px; }
+  .p2 .sec { display: flex; align-items: baseline; gap: 5px; font-family: "Noto Serif SC", serif; font-size: 11px; font-weight: 700; color: #f1ece1; }
+  .p2 .sec small { font-family: "Bahnschrift", monospace; font-size: 8px; color: #e0b25e; letter-spacing: .08em; }
+  .p2 .li { margin-top: 4px; font-size: 9.5px; line-height: 1.55; color: #cfc8ba; }
+  .p2 .li b { color: #e0b25e; font-weight: 650; margin-right: 2px; }
+  .p2 .li .b { color: #9cc2ff; }
+  .p2 .margin { background: #1f1d19; border-left: 1px solid rgba(236,231,220,.12); padding: 12px 11px 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .p2 .mlabel { display: flex; align-items: center; gap: 5px; font-size: 8.5px; font-weight: 700; letter-spacing: .12em; color: #e0b25e; }
+  .p2 .mlabel i { width: 5px; height: 5px; background: #e0b25e; flex: none; }
+  .p2 .stance { margin-top: 8px; font-family: "Noto Serif SC", "SimSun", serif; font-size: 23px; font-weight: 700; line-height: 1.15; color: #f3eee3; }
+  .p2 .stance span { display: block; border-bottom: 2px solid #e0b25e; padding-bottom: 3px; margin-bottom: 3px; }
+  .p2 .mhl { margin-top: 8px; font-size: 10.5px; font-weight: 700; line-height: 1.45; color: #f1ece1; }
+  .p2 .mbd { margin-top: 4px; font-size: 9px; line-height: 1.55; color: #b8b0a2; }
+  .p2 .mpts { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
+  .p2 .mp { display: flex; gap: 4px; font-size: 8.8px; line-height: 1.4; color: #d6cfc2; }
+  .p2 .mp i { font-family: "Bahnschrift", monospace; font-style: normal; font-size: 8px; color: #e0b25e; flex: none; padding-top: 1px; }
+  .p2 .mp b { color: #f1ece1; font-weight: 700; }
+  .p2 .mcounter { margin-top: auto; padding-top: 7px; border-top: 1px solid rgba(236,231,220,.12); font-size: 8.6px; line-height: 1.5; color: #c9c2b5; }
+  .p2 .mcounter b { display: block; font-size: 8px; letter-spacing: .1em; color: #e0b25e; margin-bottom: 2px; }
+
+  /* 03 · Readwise reference */
+  .p3 { background: #1b1d1f; border-radius: 6px; display: flex; overflow: hidden; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 16px 36px rgba(0,0,0,.5); }
+  .p3 .nav { width: 42px; background: #16181a; border-right: 1px solid rgba(255,255,255,.07); padding: 10px 7px; display: flex; flex-direction: column; gap: 6px; flex: none; }
+  .p3 .logo { font-family: "Bahnschrift", monospace; font-size: 8px; font-weight: 700; color: #9aa0a6; letter-spacing: .04em; margin-bottom: 4px; }
+  .p3 .nav i { height: 5px; border-radius: 2px; background: rgba(255,255,255,.13); display: block; }
+  .p3 .nav i.on { background: #99a8b8; width: 80%; }
+  .p3 .mid { flex: 1; padding: 12px 12px 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .p3 .crumbs { font-size: 8px; color: #7f868d; letter-spacing: .04em; }
+  .p3 .ttl { margin-top: 6px; font-size: 12px; font-weight: 750; line-height: 1.32; }
+  .p3 .meta { margin-top: 3px; font-size: 8.5px; color: #8a9199; }
+  .p3 .verdict-box { margin-top: 10px; border-left: 2px solid #7aa2c8; padding-left: 8px; }
+  .p3 .verdict-box small { font-size: 8px; letter-spacing: .12em; color: #8fa9c2; font-weight: 700; }
+  .p3 .verdict-box p { margin: 3px 0 0; font-size: 13px; font-weight: 750; line-height: 1.3; }
+  .p3 .h { margin-top: 11px; font-size: 8px; letter-spacing: .12em; color: #8a9199; font-weight: 700; }
+  .p3 .li { margin-top: 5px; font-size: 9.3px; line-height: 1.55; color: #c3c9cf; }
+  .p3 .li b { color: #e6eaee; font-weight: 700; }
+  .p3 .insp { width: 142px; background: #22262a; border-left: 1px solid rgba(255,255,255,.08); padding: 9px 10px 9px; display: flex; flex-direction: column; flex: none; overflow: hidden; }
+  .p3 .tabs { display: flex; gap: 8px; border-bottom: 1px solid rgba(255,255,255,.1); padding-bottom: 6px; font-size: 8px; color: #8f979f; }
+  .p3 .tabs b { color: #f0f2f4; font-weight: 650; border-bottom: 2px solid #d7e2ec; margin-bottom: -7px; padding-bottom: 5px; }
+  .p3 .sumlab { margin-top: 9px; font-size: 7.5px; letter-spacing: .14em; color: #8f979f; font-weight: 700; }
+  .p3 .ai-tag { margin-top: 5px; display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; font-size: 9px; font-weight: 800; color: #0f1215; background: #d7e2ec; padding: 2px 6px; border-radius: 3px; }
+  .p3 .ai-stance { margin-top: 6px; font-size: 17px; font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
+  .p3 .ai-hl { margin-top: 4px; font-size: 9.2px; font-weight: 700; line-height: 1.45; color: #e8edf2; }
+  .p3 .ai-bd { margin-top: 4px; font-size: 8.8px; line-height: 1.55; color: #b5bdc5; }
+  .p3 .ai-meta { margin-top: auto; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.08); font-size: 8px; color: #8a929a; line-height: 1.5; }
+  .p3 .ai-meta div { display: flex; justify-content: space-between; gap: 6px; }
+  .p3 .ai-meta b { color: #c8d0d8; font-weight: 600; }
+
+  /* 04 · Ground News reference */
+  .p4 { background: #151519; color: #f1f1f4; border-radius: 8px; display: flex; flex-direction: column; border: 1px solid rgba(255,255,255,.11); box-shadow: 0 16px 36px rgba(0,0,0,.5); }
+  .p4 .bar { height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 10px; font-weight: 650; flex: none; }
+  .p4 .grip { display: grid; grid-template-columns: repeat(2, 3px); gap: 2px; margin-right: 1px; }
+  .p4 .grip i { width: 3px; height: 3px; border-radius: 50%; background: #777782; }
+  .p4 .bar .model { font-size: 8px; font-weight: 500; color: #a5a5b0; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); border-radius: 999px; padding: 1px 5px; }
+  .p4 .bar .x { margin-left: auto; color: #a5a5b0; font-size: 11px; }
+  .p4 .ctx { padding: 8px 12px 7px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
+  .p4 .ctx b { font-size: 11px; font-weight: 700; }
+  .p4 .ctx span { font-size: 8.5px; color: #a5a5b0; white-space: nowrap; }
+  .p4 .verdict { margin: 0 12px; background: rgba(96,165,250,.10); border: 1px solid rgba(96,165,250,.22); border-radius: 6px; padding: 5px 8px; font-size: 9.6px; line-height: 1.45; color: #d7e6fb; display: flex; gap: 6px; align-items: baseline; flex: none; }
+  .p4 .verdict b { color: #8fbcf8; font-size: 8.5px; letter-spacing: .04em; flex: none; }
+  .p4 .verdict strong { color: #fff; font-weight: 750; }
+  .p4 .lanes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.18fr 1fr; margin-top: 8px; border-top: 1px solid rgba(255,255,255,.08); }
+  .p4 .lane { padding: 8px 10px 6px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .p4 .lane + .lane { border-left: 1px solid rgba(255,255,255,.08); }
+  .p4 .lane.ai { background: linear-gradient(180deg, rgba(59,130,246,.15), rgba(59,130,246,.025)); border-top: 2px solid #60a5fa; margin-top: -1px; }
+  .p4 .lh { display: flex; align-items: center; gap: 4px; font-size: 9.5px; font-weight: 750; letter-spacing: .02em; }
+  .p4 .lh .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .p4 .lh small { margin-left: auto; font-size: 7.5px; font-weight: 500; color: #9898a4; letter-spacing: 0; }
+  .p4 .lane.green .lh { color: #6ee7a8; } .p4 .lane.green .dot { background: #4ade80; }
+  .p4 .lane.ai .lh { color: #93c5fd; } .p4 .lane.ai .dot { background: #60a5fa; box-shadow: 0 0 0 3px rgba(96,165,250,.16); }
+  .p4 .lane.amber .lh { color: #fcd34d; } .p4 .lane.amber .dot { background: #fbbf24; }
+  .p4 .citem { margin-top: 6px; font-size: 8.8px; line-height: 1.5; color: #c6c6cf; padding-left: 10px; position: relative; }
+  .p4 .citem::before { content: "❝"; position: absolute; left: 0; top: 0; font-size: 7px; color: #74747f; }
+  .p4 .citem b { color: #ececf0; font-weight: 700; }
+  .p4 .ai .stance { margin-top: 6px; display: flex; align-items: center; gap: 5px; }
+  .p4 .ai .pill { font-size: 9px; font-weight: 800; color: #0e1a2e; background: #93c5fd; border-radius: 999px; padding: 1px 6px; }
+  .p4 .ai .pri { font-size: 7.5px; color: #9898a4; }
+  .p4 .ai .hl { margin-top: 5px; font-size: 11.5px; font-weight: 800; line-height: 1.32; color: #fff; }
+  .p4 .ai .bd { margin-top: 4px; font-size: 8.6px; line-height: 1.5; color: #b9c6d8; }
+  .p4 .ai .pt { margin-top: 5px; font-size: 8.5px; line-height: 1.45; color: #cbd5e1; }
+  .p4 .ai .pt b { color: #93c5fd; font-weight: 750; }
+  .p4 .ai .basis { display: inline-block; font-size: 7px; color: #93c5fd; border: 1px solid rgba(147,197,253,.34); border-radius: 3px; padding: 0 3px; margin-left: 2px; vertical-align: 1px; }
+  .p4 .ai .counter { margin-top: 5px; padding-top: 4px; border-top: 1px dashed rgba(147,197,253,.28); font-size: 8.1px; line-height: 1.45; color: #cbd5e1; }
+  .p4 .ai .counter b { color: #fbbf24; font-weight: 700; }
+  .p4 .topic { margin: 0 12px 8px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 6px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: none; }
+  .p4 .topic div { font-size: 8.4px; line-height: 1.45; color: #b9b9c4; }
+  .p4 .topic b { display: block; color: #8fbcf8; font-size: 8px; margin-bottom: 1px; }
+
+  /* 05 · Neo-Brutalism */
+  .p5 { background: #0c0b12; padding: 10px 11px; }
+  .p5 .modal { height: 100%; background: #fdf6e3; border: 3px solid #08080d; border-radius: 0; box-shadow: 6px 6px 0 #5200ff; display: flex; flex-direction: column; overflow: hidden; }
+  .p5 .bar { height: 27px; background: #08080d; color: #fff; display: flex; align-items: center; gap: 6px; padding: 0 9px; font-family: "Bahnschrift", monospace; font-size: 10px; font-weight: 700; letter-spacing: .04em; flex: none; }
+  .p5 .bar .tag { background: #f8e000; color: #08080d; padding: 1px 5px; font-size: 9px; font-weight: 800; }
+  .p5 .bar .x { margin-left: auto; }
+  .p5 .cols { flex: 1; display: grid; grid-template-columns: 1.2fr 1fr; gap: 0; min-height: 0; }
+  .p5 .left { padding: 10px 11px 9px; display: flex; flex-direction: column; min-width: 0; }
+  .p5 .ctx { font-size: 11px; font-weight: 800; line-height: 1.3; }
+  .p5 .ctx span { display: block; font-family: "Cascadia Mono", monospace; font-size: 8px; font-weight: 500; color: #4b4756; margin-top: 2px; }
+  .p5 .verdict { margin-top: 7px; background: #f8e000; border: 2px solid #08080d; box-shadow: 3px 3px 0 #08080d; padding: 5px 7px; font-size: 12.5px; font-weight: 900; line-height: 1.2; }
+  .p5 .verdict small { display: block; font-family: "Bahnschrift", monospace; font-size: 7.5px; letter-spacing: .1em; margin-bottom: 2px; color: #5200ff; }
+  .p5 .sec { display: inline-block; align-self: flex-start; margin-top: 10px; background: #08080d; color: #fff; font-family: "Bahnschrift", "Noto Sans SC", sans-serif; font-size: 8px; font-weight: 700; letter-spacing: .06em; padding: 2px 5px; }
+  .p5 .li { margin-top: 5px; font-size: 9px; line-height: 1.5; color: #1c1a22; }
+  .p5 .li b { font-weight: 800; color: #08080d; }
+  .p5 .right { background: #5200ff; color: #fff; padding: 11px 11px 9px; display: flex; flex-direction: column; min-width: 0; position: relative; border-left: 3px solid #08080d; }
+  .p5 .ai-tag { align-self: flex-start; background: #f8e000; color: #08080d; border: 2px solid #08080d; font-size: 9.5px; font-weight: 900; padding: 2px 6px; transform: rotate(-3deg); }
+  .p5 .stance { margin-top: 8px; font-size: 28px; font-weight: 900; line-height: .96; letter-spacing: -.03em; color: #fff; text-shadow: 3px 3px 0 #08080d; }
+  .p5 .hl { margin-top: 8px; font-size: 10px; font-weight: 800; line-height: 1.4; color: #fff; }
+  .p5 .bd { margin-top: 4px; font-size: 8.5px; line-height: 1.5; color: #e3dcff; }
+  .p5 .pt { margin-top: 5px; font-size: 8.4px; line-height: 1.45; color: #ede8ff; }
+  .p5 .pt b { color: #f8e000; font-weight: 800; }
+  .p5 .counter { margin-top: auto; background: #08080d; color: #f8e000; padding: 5px 6px; font-size: 8px; line-height: 1.45; font-weight: 600; border: 2px solid #08080d; }
+
+  /* 06 · Hattori */
+  .p6 { background: #f2eddf; color: #111; border-radius: 4px; border: 2px solid #111; box-shadow: 0 16px 36px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
+  .p6 .bar { height: 25px; display: flex; align-items: center; gap: 7px; padding: 0 11px; border-bottom: 2px solid #111; font-size: 10px; font-weight: 800; flex: none; }
+  .p6 .bar .gr { display: grid; grid-template-columns: repeat(2, 3px); gap: 2px; }
+  .p6 .bar .gr i { width: 3px; height: 3px; border-radius: 50%; background: #111; }
+  .p6 .bar .x { margin-left: auto; }
+  .p6 .body { flex: 1; display: grid; grid-template-columns: 44% 56%; min-height: 0; }
+  .p6 .art { position: relative; overflow: hidden; padding: 9px 0 0 12px; }
+  .p6 .big { position: relative; display: inline-block; font-family: "Noto Sans SC", sans-serif; font-weight: 900; font-size: 112px; line-height: .86; letter-spacing: -.06em; color: transparent; background: repeating-linear-gradient(180deg, #e8b923 0 7px, #111 7px 12px); -webkit-background-clip: text; background-clip: text; z-index: 2; }
+  .p6 .ghost { position: absolute; left: 18px; top: 15px; font-family: "Noto Sans SC", sans-serif; font-weight: 900; font-size: 112px; line-height: .86; color: repeating-linear-gradient(180deg, #e65a3c 0 7px, transparent 7px 12px); -webkit-background-clip: text; background-clip: text; z-index: 1; opacity: .8; }
+  .p6 .block { position: absolute; right: -18px; top: 14px; width: 82px; height: 48px; background: #f0c72d; transform: rotate(-11deg); z-index: 0; }
+  .p6 .circle { position: absolute; right: 10px; bottom: 38px; width: 28px; height: 28px; border-radius: 50%; background: #e65a3c; z-index: 3; }
+  .p6 .wave { position: absolute; left: 8px; bottom: 10px; z-index: 3; }
+  .p6 .info { border-left: 2px solid #111; padding: 10px 12px 9px; display: flex; flex-direction: column; overflow: hidden; }
+  .p6 .ai { display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; letter-spacing: .06em; }
+  .p6 .ai i { background: #111; color: #f2eddf; padding: 1px 5px; font-style: normal; font-size: 8.5px; }
+  .p6 .stance { margin-top: 5px; font-size: 15px; font-weight: 900; line-height: 1.2; letter-spacing: -.02em; }
+  .p6 .hl { margin-top: 3px; font-size: 9.5px; font-weight: 700; line-height: 1.4; color: #2b2a26; }
+  .p6 .bd { margin-top: 3px; font-size: 8.5px; line-height: 1.5; color: #4b4942; }
+  .p6 .line { height: 1px; background: #111; opacity: .25; margin: 7px 0 6px; }
+  .p6 .lab { font-size: 8px; font-weight: 800; letter-spacing: .08em; color: #8a5a00; }
+  .p6 .li { margin-top: 4px; font-size: 8.8px; line-height: 1.48; color: #2b2a26; }
+  .p6 .li b { font-weight: 800; }
+  .p6 .counter { margin-top: auto; background: #111; color: #f2eddf; padding: 5px 7px; font-size: 8px; line-height: 1.45; font-weight: 600; }
+  .p6 .counter b { color: #f0c72d; }
+</style>
+</head>
+<body>
+<div class="board">
+  <header>
+    <div>
+      <div class="kicker">V2EX DESKTOP · AI 总结弹窗 v2 · 780×680 · 可拖动</div>
+      <h1>六个候选缩略图：三套逻辑各出两张，挑三张做完整版</h1>
+    </div>
+    <p>示例主题「工作困境，该何去何从(二)」· 示例文本已标注，不代表原帖事实。<br>同一套真实字段：结论 / 主题摘要 / 评论要点 / 新增 AI 观点（立场·理由·来源·反面条件）。</p>
+  </header>
+
+  <div class="grid">
+    <!-- 01 Paula Scher -->
+    <div class="cell">
+      <div class="c-head"><span class="num">01</span><span class="src">最佳设计师 · Paula Scher 公共剧场大字</span><span class="pick">→ 方向 B</span></div>
+      <div class="stage">
+        <div class="frame p1">
+          <div class="bar"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>AI 总结</span><span style="opacity:.6;font-weight:500">glm-5.3</span><span class="x">✕</span></div>
+          <div class="cols">
+            <div class="poster">
+              <span class="tag">AI 观点</span>
+              <div class="mega"><span>先留</span><span>后动</span></div>
+              <div class="hl">别急着裸辞，先把自己放到市场上定价</div>
+              <div class="bd">先面试、拿 offer，再决定要不要走。</div>
+              <div class="counter"><b>反面条件</b>　健康受损或新机会能覆盖 12 个月家庭支出时，优先离开。</div>
+            </div>
+            <div class="brief">
+              <div class="ctx">工作困境，该何去何从(二)</div>
+              <div class="meta">职场话题 · 已加载 40 条评论 · 示例文本</div>
+              <div class="vlabel">先看结论</div>
+              <div class="verdict">先面试试水，<mark>别裸辞</mark></div>
+              <div class="rule"></div>
+              <div class="sec">主题摘要</div>
+              <div class="li" data-n="01"><b>现状：</b>稳定但见顶，留下不甘心。</div>
+              <div class="li" data-n="02"><b>变量：</b>创业机会涨薪可观，稳定性未知。</div>
+              <div class="li" data-n="03"><b>约束：</b>房贷与家庭责任是硬约束。</div>
+              <div class="sec" style="margin-top:9px">评论要点</div>
+              <div class="li" data-n="A"><b>先面试，别裸辞：</b>用真实 offer 校准身价。</div>
+              <div class="li" data-n="B"><b>底线：</b>备足 6–12 个月生活费再谈变化。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 02 Tufte -->
+    <div class="cell">
+      <div class="c-head"><span class="num">02</span><span class="src">最佳设计师 · Edward Tufte 断言与边注</span><span class="pick">→ 方向 C</span></div>
+      <div class="stage">
+        <div class="frame p2">
+          <div class="bar"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><b>AI 总结</b><span>glm-5.3</span><span class="x">✕</span></div>
+          <div class="cols">
+            <div class="main">
+              <div class="ttl">工作困境，该何去何从(二)</div>
+              <div class="meta">职场话题 · 已加载 40 条评论 · 原型示例文本</div>
+              <div class="eyebrow">先看结论</div>
+              <div class="verdict">先面试试水，<em>别裸辞</em></div>
+              <div class="detail">用真实 offer 判断去留，再决定要不要离开。</div>
+              <div class="hr"></div>
+              <div class="sec"><small>01</small>主题摘要</div>
+              <div class="li"><b>现状</b>工作多年，稳定但见顶，薪资和成长空间都很难再往上走。</div>
+              <div class="li"><b>变量</b>创业公司<span class="b">涨薪可观</span>，但加班强度、业务前景和稳定性都还是未知数。</div>
+              <div class="li"><b>约束</b>家庭责任与房贷压力摆在眼前，不能只看个人意愿。</div>
+              <div class="hr"></div>
+              <div class="sec"><small>02</small>评论要点 <span style="margin-left:auto;font-family:'Microsoft YaHei UI';font-size:8px;color:#a79f90;font-weight:400">收起评论要点</span></div>
+              <div class="li"><b>先面试</b>多数人建议先更新简历、出去聊几家，用真实 offer 判断市场价值。</div>
+            </div>
+            <div class="margin">
+              <div class="mlabel"><i></i>AI 观点</div>
+              <div class="stance"><span>先留，</span><span>后动。</span></div>
+              <div class="mhl">别急着裸辞，先把自己放到市场上定价</div>
+              <div class="mbd">你的困境不是「走还是留」，而是还没拿到外面的真实报价。</div>
+              <div class="mpts">
+                <div class="mp"><i>1</i><span><b>筹码</b>　用真实 offer 校准自我估值。</span></div>
+                <div class="mp"><i>2</i><span><b>底线</b>　先备足 6–12 个月现金缓冲。</span></div>
+                <div class="mp"><i>3</i><span><b>窗口</b>　同步跑面试与副业，不掀桌。</span></div>
+              </div>
+              <div class="mcounter"><b>反面条件</b>健康受损，或新机会能覆盖 12 个月以上家庭支出时，优先离开。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 03 Readwise -->
+    <div class="cell">
+      <div class="c-head"><span class="num">03</span><span class="src">现实参照 · Readwise Reader Ghostreader</span><span class="alt">备选</span></div>
+      <div class="stage">
+        <div class="frame p3">
+          <div class="nav"><div class="logo">Reader</div><i class="on"></i><i></i><i></i><i></i><i></i><i style="margin-top:auto"></i></div>
+          <div class="mid">
+            <div class="crumbs">全部节点 / 职场话题 / 主题详情</div>
+            <div class="ttl">工作困境，该何去何从(二)</div>
+            <div class="meta">2026-12-18 · 87 回复 · 已加载 40 条</div>
+            <div class="verdict-box"><small>先看结论</small><p>先面试试水，别裸辞</p></div>
+            <div class="h">主题摘要</div>
+            <div class="li"><b>现状：</b>稳定但见顶，薪资和成长空间很难再往上走。</div>
+            <div class="li"><b>变量：</b>创业公司涨薪可观，但加班与业务前景未知。</div>
+            <div class="li"><b>约束：</b>房贷与家庭责任是硬约束。</div>
+            <div class="h">评论要点</div>
+            <div class="li"><b>先面试，别裸辞。</b>用真实 offer 校准自己的市场价值。</div>
+          </div>
+          <div class="insp">
+            <div class="tabs"><b>AI 观点</b><span>依据</span><span>信息</span></div>
+            <div class="sumlab">SUMMARY</div>
+            <span class="ai-tag">✦ AI 观点</span>
+            <div class="ai-stance">先留后动</div>
+            <div class="ai-hl">别急着裸辞，先把自己放到市场上定价</div>
+            <div class="ai-bd">先面试、拿 offer，再决定要不要走，而不是在工位上内耗。</div>
+            <div class="ai-meta">
+              <div><span>总结自</span><b>GLM-5.3</b></div>
+              <div><span>依据</span><b>主题 + 40 条评论</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 04 Ground News -->
+    <div class="cell">
+      <div class="c-head"><span class="num">04</span><span class="src">现实参照 · Ground News 覆盖分析</span><span class="pick">→ 方向 A</span></div>
+      <div class="stage">
+        <div class="frame p4">
+          <div class="bar"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>AI 总结</span><span class="model">glm-5.3</span><span class="x">✕</span></div>
+          <div class="ctx"><b>工作困境，该何去何从(二)</b><span>职场话题 · 已加载 40 条评论 · 示例文本</span></div>
+          <div class="verdict"><b>先看结论</b><span><strong>先面试试水，别裸辞</strong>　用真实 offer 判断去留。</span></div>
+          <div class="lanes">
+            <div class="lane green">
+              <div class="lh"><span class="dot"></span>评论共识<small>评论要点</small></div>
+              <div class="citem"><b>先面试，别裸辞</b>：用真实 offer 校准市场价值。</div>
+              <div class="citem"><b>留足底线</b>：备够 6–12 个月生活费再谈变化。</div>
+              <div class="citem"><b>问清三件事</b>：融资、期权兑现、真实加班。</div>
+            </div>
+            <div class="lane ai">
+              <div class="lh"><span class="dot"></span>AI 观点<small>模型研判</small></div>
+              <div class="stance"><span class="pill">先留后动</span><span class="pri">基于主题 + 评论</span></div>
+              <div class="hl">别急着裸辞，先把自己放到市场上定价</div>
+              <div class="bd">你的困境不是走或留，而是还没拿到外面的真实报价。</div>
+              <div class="pt"><b>筹码</b>　先面试，用 offer 校准身价。<span class="basis">评论</span></div>
+              <div class="pt"><b>底线</b>　没攒够 6–12 个月缓冲别裸辞。<span class="basis">主题+评论</span></div>
+              <div class="pt"><b>窗口</b>　同步跑面试与副业，不掀桌。<span class="basis">评论</span></div>
+              <div class="counter"><b>何时反转</b>　健康受损，或新机会能覆盖 12 个月以上家庭支出时，优先离开。</div>
+            </div>
+            <div class="lane amber">
+              <div class="lh"><span class="dot"></span>评论分歧<small>还在争什么</small></div>
+              <div class="citem"><b>时机</b>：30 岁后窗口收窄该趁早冲，还是先稳住主业？</div>
+              <div class="citem"><b>风险</b>：涨薪幅度 vs 加班与业务不确定性。</div>
+              <div class="citem"><b>提醒</b>：别只被涨薪数字吸引。</div>
+            </div>
+          </div>
+          <div class="topic">
+            <div><b>现状</b>稳定但见顶，留下不甘心。</div>
+            <div><b>变量</b>创业机会涨薪可观，稳定性未知。</div>
+            <div><b>约束</b>房贷与家庭责任是硬约束。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 05 Neo-Brutalism -->
+    <div class="cell">
+      <div class="c-head"><span class="num">05</span><span class="src">秒数轮盘 · 网页 #2 新粗野主义</span><span class="alt">备选</span></div>
+      <div class="stage">
+        <div class="frame p5">
+          <div class="modal">
+            <div class="bar"><span class="tag">AI 总结</span><span>glm-5.3</span><span class="x">✕</span></div>
+            <div class="cols">
+              <div class="left">
+                <div class="ctx">工作困境，该何去何从(二)<span>职场话题 · 40 条评论 · 示例文本</span></div>
+                <div class="verdict"><small>先看结论</small>先面试试水，别裸辞</div>
+                <span class="sec">主题摘要</span>
+                <div class="li"><b>现状：</b>稳定但见顶，薪资和成长都难再往上。</div>
+                <div class="li"><b>变量：</b>创业机会涨薪可观，加班与稳定性未知。</div>
+                <div class="li"><b>约束：</b>房贷与家庭责任逼着你算清现金流。</div>
+                <span class="sec">评论要点</span>
+                <div class="li"><b>先面试，别裸辞：</b>用真实 offer 判断身价。</div>
+                <div class="li"><b>底线：</b>备足 6–12 个月生活费再谈变化。</div>
+              </div>
+              <div class="right">
+                <span class="ai-tag">AI 观点</span>
+                <div class="stance">先留<br>后动</div>
+                <div class="hl">别急着裸辞，先把自己放到市场上定价</div>
+                <div class="bd">你的困境不是走或留，而是还没拿到真实报价。</div>
+                <div class="pt"><b>筹码</b>　先面试，用 offer 校准身价。</div>
+                <div class="pt"><b>底线</b>　没攒够 6–12 个月缓冲别裸辞。</div>
+                <div class="pt"><b>窗口</b>　同步跑面试与副业，不掀桌。</div>
+                <div class="counter">何时反转：健康受损，或新机会能覆盖 12 个月以上家庭支出时，优先离开。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 06 Hattori -->
+    <div class="cell">
+      <div class="c-head"><span class="num">06</span><span class="src">秒数轮盘 · 东亚 #10 服部一成玩味错位</span><span class="alt">备选</span></div>
+      <div class="stage">
+        <div class="frame p6">
+          <div class="bar"><span class="gr"><i></i><i></i><i></i><i></i><i></i><i></i></span><span>AI 总结</span><span style="font-weight:500;opacity:.6">glm-5.3</span><span class="x">✕</span></div>
+          <div class="body">
+            <div class="art">
+              <div class="block"></div>
+              <div class="ghost">留</div>
+              <div class="big">留</div>
+              <div class="circle"></div>
+              <svg class="wave" width="86" height="26" viewBox="0 0 86 26" fill="none"><path d="M3 15 C12 3, 20 25, 30 13 S48 4, 57 14 S74 23, 83 10" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>
+            </div>
+            <div class="info">
+              <div class="ai"><i>AI 观点</i>先留后动</div>
+              <div class="stance">别急着裸辞，先把自己放到市场上定价</div>
+              <div class="hl">先面试、拿 offer，再决定要不要走。</div>
+              <div class="bd">你的困境不是走或留，而是还没拿到真实报价。</div>
+              <div class="line"></div>
+              <div class="lab">先看结论 / 评论共识</div>
+              <div class="li"><b>先面试试水，别裸辞：</b>用真实 offer 判断去留。</div>
+              <div class="li"><b>底线：</b>备足 6–12 个月生活费再谈变化。</div>
+              <div class="li"><b>分歧：</b>30 岁后该趁早冲，还是先稳住主业？</div>
+              <div class="counter"><b>反面条件</b>　健康受损或新机会足够稳时，优先离开。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

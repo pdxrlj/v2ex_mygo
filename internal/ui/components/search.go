@@ -655,6 +655,9 @@ func (v *View) topicSearchRow(c *ui.Context, row searchRow) {
 	if item.Hovered() {
 		item = item.Background(t.Accent.Alpha(0.06))
 	}
+	if v.topicVisited(row.topic.ID) {
+		item = item.Opacity(readTopicOpacity)
+	}
 
 	item.Children(func() {
 		ui.Column(c).Grow(1).Gap(4).Children(func() {

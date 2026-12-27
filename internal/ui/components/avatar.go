@@ -119,8 +119,9 @@ func (v *View) nodeAvatar(proxyURL string, url string) ui.ImageSource {
 	return avatarImage(proxyURL, url, v.invalidateSoon)
 }
 
-// nodeAvatarBitmap returns the avatar as a bitmap, as widgets like
-// ui.Avatar take one; SVG pictures and pending or failed loads return nil.
+// nodeAvatarBitmap returns the avatar as a bitmap, which avatarSquare and
+// other picture tiles draw; SVG pictures and pending or failed loads
+// return nil.
 func (v *View) nodeAvatarBitmap(proxyURL string, url string) *ui.Bitmap {
 	return avatarBitmap(proxyURL, url, v.invalidateSoon)
 }

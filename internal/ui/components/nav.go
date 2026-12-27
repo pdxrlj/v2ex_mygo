@@ -68,16 +68,16 @@ func (v *View) NavComments(c *ui.Context) {
 		})
 }
 
-// userAvatar shows the account's picture at size DIPs across, ringed with
-// the accent: the header draws it small, the profile large enough to be
-// looked at.
+// userAvatar shows the account's picture at size DIPs across, as a rounded
+// square like every other avatar in the app: the header draws it small, the
+// profile large enough to be looked at.
 func (v *View) userAvatar(c *ui.Context, size float32) {
 	user := v.loadUser()
 	if user == nil {
-		avatarDisc(c, "V2EX", nil, size)
+		avatarSquare(c, "V2EX", nil, size)
 		return
 	}
-	avatarDisc(c, user.Username, v.nodeAvatarBitmap(v.ProxyURL, profileAvatarURL(user, size)), size)
+	avatarSquare(c, user.Username, v.nodeAvatarBitmap(v.ProxyURL, profileAvatarURL(user, size)), size)
 }
 
 // profileAvatarURL picks the size of the account's picture that covers a
@@ -96,48 +96,47 @@ func profileAvatarURL(user *api.ProfileResult, size float32) string {
 	return user.AvatarMini
 }
 
-// avatarDisc draws one round picture and nothing else: no accent hoop, only
-// a hairline of the border colour so a dark photograph still reads as a disc
-// against a dark surface. Until the picture arrives, the disc is the name's
-// initials on a duotone of its own, so a slow download shows a picture
-// rather than a hole.
-func avatarDisc(c *ui.Context, name string, img *ui.Bitmap, size float32) {
-	t := c.Theme()
-	edge := float32(1)
+// avatarSquareRadius is the corner radius of every avatar tile: a squircle
+// corner that reads as a rounded square at small sizes and a soft square
+// on large profile pictures, matching the reply rows.
+func avatarSquareRadius(size float32) float32 {
+	return size * 0.28
+}
 
-	// The edge is part of the disc, border-box, so it never grows the
-	// avatar past the size its caller reserved for it.
-	frame := ui.Box(c).Size(size, size).
-		Radius(999).
-		Border(edge, t.Border.Alpha(0.6))
+// avatarSquare draws the one avatar look the whole app shares: a rounded
+// square tile clipped to its corners, filled by the picture when loaded and
+// by the name's initials on a duotone gradient until then. Callers that
+// want a click action put it inside their own button of the same radius.
+func avatarSquare(c *ui.Context, name string, img *ui.Bitmap, size float32) ui.Element {
+	radius := avatarSquareRadius(size)
+	frame := ui.Box(c).Size(size, size).Radius(radius).Shrink(0)
 	if size >= 56 {
 		// A picture the page leads with may lift off the page a little; a
-		// 28px one in the header would only look smudged.
+		// small one in a row would only look smudged.
 		frame = frame.Shadow(0, 5, 16, 0, ui.RGBA(0, 0, 0, 0.18))
 	}
-
-	inner := size - 2*edge
 	frame.Children(func() {
-		disc := ui.Box(c).Size(inner, inner).Radius(999).Clip()
-		disc.Children(func() {
+		tile := ui.Box(c).Size(size, size).Radius(radius).Clip()
+		tile.Children(func() {
 			if img != nil {
-				ui.Image(c, img).Fit(ui.Cover).Size(inner, inner)
+				ui.Image(c, img).Fit(ui.Cover).Size(size, size)
 				return
 			}
 			from, to := avatarTint(name)
-			ui.Box(c).Size(inner, inner).Radius(999).Center().
+			ui.Box(c).Size(size, size).Radius(radius).Center().
 				LinearGradient(ui.LinearGradient{From: from, To: to, Angle: 135}).
 				Children(func() {
 					ui.Text(c, avatarInitials(name)).
-						FontSize(size * 0.38).
+						FontSize(size * 0.36).
 						FontWeight(600).
 						TextColor(ui.RGBA(255, 255, 255, 0.94))
 				})
 		})
 	})
+	return frame
 }
 
-// avatarInitials is what a disc without a picture shows: the first letter
+// avatarInitials is what a tile without a picture shows: the first letter
 // of the name, or of its first and last words.
 func avatarInitials(name string) string {
 	fields := strings.Fields(name)

@@ -116,6 +116,10 @@ type View struct {
 	historyItems   []repo.HistoryTopic
 	historyGen     int
 	historyLoaded  bool
+	// historySet is the topic-id set of historyItems, rebuilt once per
+	// generation so topic rows check read state in O(1) per frame.
+	historySet    map[int]struct{}
+	historySetGen int
 	// historyMatch caches the filtered history rows; the UI thread owns it.
 	historyMatch historyMatchCache
 
