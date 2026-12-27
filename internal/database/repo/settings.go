@@ -61,6 +61,11 @@ const TopicSplitKey = "topic_split"
 // width, in DIPs, which the divider between it and the detail drags.
 const ListWidthKey = "node_list_width"
 
+// PinnedHeightKey is the setting that holds the pinned node list's height,
+// in DIPs, which the divider below the pinned section drags. Zero or a
+// missing row sizes the section to its rows, up to its default cap.
+const PinnedHeightKey = "pinned_section_height"
+
 // SidebarCollapsedKey stores whether the member collapsed the left
 // navigation rail ("1") or left it expanded ("0").
 const SidebarCollapsedKey = "sidebar_collapsed"

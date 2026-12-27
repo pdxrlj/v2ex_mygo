@@ -12,6 +12,7 @@ import (
 	"mygo_demo/internal/ui/components"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,11 +37,22 @@ func proxyURL(settings *repo.Settings) string {
 	return defaultProxy
 }
 
+// configureAppLocale declares and selects Simplified Chinese for the app, so
+// MyGo's built-in context menus and controls use its zh-Hans catalog (复制、全选、
+// 复制为 Markdown…) instead of the default English catalog. The blank import
+// of locales/zh-Hans links that catalog into the binary.
+func configureAppLocale() {
+	mygo.App.SetLanguages("zh-Hans")
+	mygo.App.SetLocale("zh-Hans")
+}
+
 func main() {
 	// Launched by the startup entry, a console-subsystem build would show a
 	// black console window before the UI opens; drop it when no terminal
 	// shares it.
 	hideOwnConsole()
+
+	configureAppLocale()
 
 	conn, err := database.Init()
 	if err != nil {

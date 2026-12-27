@@ -26,8 +26,9 @@ const (
 	nodeListGutter float32 = 20
 )
 
-// pinnedSectionHeight is the height of the pinned list for n rows: up to
-// pinnedMaxRows of them, the rest scrolling inside it.
+// pinnedSectionHeight is the default height of the pinned list for n rows:
+// up to pinnedMaxRows of them, the rest scrolling inside it. Dragging the
+// divider below the section overrides it with a custom height.
 func pinnedSectionHeight(n int) float32 {
 	shown := min(n, pinnedMaxRows)
 	if shown <= 0 {
@@ -93,29 +94,37 @@ func (v *View) NodeList(c *ui.Context) ui.Element {
 				return
 			}
 
-			if len(rows.pinned) > 0 {
-				ui.Text(c, "置顶").FontSize(11).FontWeight(600).
-					TextColor(t.TextMuted).Padding(10, 12, 4, 12)
+			_, winH := c.Size()
+			body := ui.Column(c).FillWidth().Grow(1)
+			body.Children(func() {
+				bodyH := pinnedBodyHeight(body, winH)
 
-				v.pinListState(rows.pinned, draggable)
-				ui.List(c, &v.PinListState, len(rows.pinned), func(i int) {
-					v.nodeRow(c, rows.pinned[i])
-				}).FillWidth().
-					Height(pinnedSectionHeight(len(rows.pinned))).
-					Padding(0, nodeListGutter, 0, nodeListInset).
-					Gap(nodeRowGap)
-			}
+				if len(rows.pinned) > 0 {
+					ui.Text(c, "置顶").FontSize(11).FontWeight(600).
+						TextColor(t.TextMuted).Padding(10, 12, 4, 12)
 
-			if len(rows.normal) > 0 {
-				v.nodeListState(rows.normal, draggable)
-				ui.List(c, &v.NormalListState, len(rows.normal), func(i int) {
-					v.nodeRow(c, rows.normal[i])
-				}).FillWidth().Grow(1).
-					Padding(10, nodeListGutter, 10, nodeListInset).
-					Gap(nodeRowGap)
-			} else {
-				ui.Box(c).Grow(1)
-			}
+					v.pinListState(rows.pinned, draggable)
+					ui.List(c, &v.PinListState, len(rows.pinned), func(i int) {
+						v.nodeRow(c, rows.pinned[i])
+					}).FillWidth().
+						Height(v.pinnedListHeight(len(rows.pinned), bodyH)).
+						Padding(0, nodeListGutter, 0, nodeListInset).
+						Gap(nodeRowGap)
+
+					v.pinnedSplitHandle(c, bodyH, len(rows.pinned))
+				}
+
+				if len(rows.normal) > 0 {
+					v.nodeListState(rows.normal, draggable)
+					ui.List(c, &v.NormalListState, len(rows.normal), func(i int) {
+						v.nodeRow(c, rows.normal[i])
+					}).FillWidth().Grow(1).
+						Padding(0, nodeListGutter, 10, nodeListInset).
+						Gap(nodeRowGap)
+				} else {
+					ui.Box(c).Grow(1)
+				}
+			})
 		})
 
 	return list

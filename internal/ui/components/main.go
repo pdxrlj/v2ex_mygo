@@ -206,6 +206,15 @@ type View struct {
 	listSplitDirty    bool
 	listSplitSaved    time.Time
 
+	// pinnedHeight is the pinned node list's custom height in DIPs, moved
+	// by the divider below the pinned section; zero sizes the section to
+	// its rows up to pinnedMaxRows. The fields around it track the drag in
+	// progress and throttle saving it, as listSplit's do.
+	pinnedHeight        float32
+	pinnedSplitDragging bool
+	pinnedSplitDirty    bool
+	pinnedSplitSaved    time.Time
+
 	// invalidateMu guards invalidateTimer, which coalesces the redraws that
 	// picture downloads request in bursts.
 	invalidateMu    sync.Mutex
@@ -414,6 +423,7 @@ func NewView(client *api.Client, proxyURL string) *View {
 		AIModels:          aiCfg.models,
 		nodeLayout:        layout,
 		listWidth:         loadListWidth(settingsRepo),
+		pinnedHeight:      loadPinnedHeight(settingsRepo),
 		notifSeenID:       notifSeen,
 		notifSeenSet:      notifSeenSet,
 		NotifPollEnabled:  pollEnabled,

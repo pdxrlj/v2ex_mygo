@@ -25,7 +25,7 @@ const (
 
 // base64Token finds runs that could be base64. Whether a run decodes to text
 // is checked after the match, as ordinary words share the alphabet.
-var base64Token = regexp.MustCompile(`[A-Za-z0-9+/]{12,}={0,2}`)
+var base64Token = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/]{%d,}={0,2}`, minBase64Token))
 
 // base64Block is one Base64 run in a reply and the text it decodes to.
 type base64Block struct {
