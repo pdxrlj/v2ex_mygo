@@ -10,6 +10,7 @@ import (
 	"mygo_demo/internal/api"
 	"mygo_demo/internal/database/repo"
 	"mygo_demo/internal/secure"
+	"mygo_demo/internal/ui/components/icons"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -715,130 +716,131 @@ func (v *View) webSessionCard(c *ui.Context) {
 	cookie, balance, busy, notice, noticeOK := v.webSnapshot()
 	dailyClaimed, dailyDays, dailyKnown := v.webDailySnapshot()
 
-	ui.Column(c).FillWidth().
-		Padding(12, 14).
-		Radius(8).
-		Background(t.Surface).
-		Gap(10).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "V2EX 网页登录").FontSize(13).
-						FontWeight(600).TextColor(t.Text)
-					ui.Text(c, "用于每日签到和铜币余额；余额与签到状态保存在本机，开启每日自动签到后每天自动领取，也可点「刷新状态」手动更新，Cookie 以 Windows DPAPI 加密保存。").
-						FontSize(11).TextColor(t.TextMuted)
+	status, statusColor := "未登录", t.TextMuted
+	if cookie != "" {
+		status, statusColor = "已登录", t.Success
+	}
+
+	dailyValue, dailyColor := "—", t.TextMuted
+	switch {
+	case cookie == "":
+		dailyValue = "未登录"
+	case !dailyKnown:
+		if busy {
+			dailyValue = "检查中…"
+		} else {
+			dailyValue = "状态未知"
+		}
+	case dailyClaimed:
+		dailyValue = "已签到"
+		if dailyDays > 0 {
+			dailyValue += fmt.Sprintf(" · 连续 %d 天", dailyDays)
+		}
+		dailyColor = t.Success
+	default:
+		dailyValue = "未签到"
+		dailyColor = t.Warning
+	}
+	balanceValue := balance
+	if balanceValue == "" {
+		balanceValue = "—"
+	}
+
+	settingCardShell(c, icons.User, "V2EX 网页登录",
+		"用于每日签到和铜币余额；Cookie 以 Windows DPAPI 加密保存在本机",
+		func() { settingStatusPill(c, status, statusColor) },
+		func() {
+			ui.Column(c).FillWidth().Gap(12).Children(func() {
+				// Two stat tiles give balance and check-in state a clear
+				// structure instead of loose label-value lines.
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					webStatTile(c, "金币余额", balanceValue, t.Text)
+					webStatTile(c, "今日签到", dailyValue, dailyColor)
 				})
 
-				status := "未登录"
-				color := t.TextMuted
-				if cookie != "" {
-					status = "已登录"
-					color = t.Accent
-				}
-				ui.Box(c).Padding(1, 8).Radius(999).
-					Background(color.Alpha(0.12)).
-					Children(func() {
-						ui.Text(c, status).FontSize(10).TextColor(color)
-					})
-			})
-
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "金币余额").FontSize(11).TextColor(t.TextMuted)
-				value := balance
-				if value == "" {
-					value = "—"
-				}
-				ui.Text(c, value).FontSize(12).FontWeight(600).TextColor(t.Text)
-			})
-
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "今日签到").FontSize(11).TextColor(t.TextMuted)
-				value, color := "—", t.TextMuted
-				switch {
-				case cookie == "":
-					value = "未登录"
-				case !dailyKnown:
-					if busy {
-						value = "检查中…"
-					} else {
-						value = "状态未知"
+				ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+					label := "网页登录"
+					if cookie != "" {
+						label = "重新登录"
 					}
-				case dailyClaimed:
-					value = "已签到"
-					if dailyDays > 0 {
-						value += fmt.Sprintf(" · 连续 %d 天", dailyDays)
+					v.webActionButton(c, label, func() {
+						proxy := v.ProxyURL
+						OpenWebLoginWindow(func(cookie string) {
+							v.onWebLogin(cookie, proxy)
+						})
+					})
+					if cookie != "" {
+						v.webActionButton(c, "签到", func() {
+							go v.signInNow(v.ProxyURL)
+						})
+						v.webActionButton(c, "刷新状态", func() {
+							go v.refreshWebStatus(v.ProxyURL)
+						})
+						v.webActionButton(c, "退出登录", v.clearWebSession)
 					}
-					color = t.Success
-				default:
-					value = "未签到"
-					color = t.Warning
-				}
-				ui.Text(c, value).FontSize(12).FontWeight(600).TextColor(color)
-			})
-
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-				label := "网页登录"
-				if cookie != "" {
-					label = "重新登录"
-				}
-				v.webActionButton(c, label, func() {
-					proxy := v.ProxyURL
-					OpenWebLoginWindow(func(cookie string) {
-						v.onWebLogin(cookie, proxy)
-					})
-				})
-				if cookie != "" {
-					v.webActionButton(c, "签到", func() {
-						go v.signInNow(v.ProxyURL)
-					})
-					v.webActionButton(c, "刷新状态", func() {
-						go v.refreshWebStatus(v.ProxyURL)
-					})
-					v.webActionButton(c, "退出登录", v.clearWebSession)
-				}
-			})
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "每日自动签到").FontSize(12).TextColor(t.Text)
-					ui.Text(c, "启动时检查当天是否已领取").
-						FontSize(11).TextColor(t.TextMuted)
 				})
 
-				toggle := ui.Switch(c, &v.AutoSignIn).Label("每日自动签到")
-				if toggle.Changed() {
-					v.applyAutoSignIn()
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
+
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, "每日自动签到").FontSize(12.5).FontWeight(600).TextColor(t.Text)
+						ui.Text(c, "启动时检查当天是否已领取").
+							FontSize(11).TextColor(t.TextMuted)
+					})
+
+					toggle := ui.Switch(c, &v.AutoSignIn).Label("每日自动签到")
+					if toggle.Changed() {
+						v.applyAutoSignIn()
+					}
+				})
+
+				if busy {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Spinner(c).Label("正在请求 V2EX")
+						ui.Text(c, "正在请求 V2EX…").FontSize(11).TextColor(t.TextMuted)
+					})
+				}
+				if notice != "" {
+					color := t.Accent
+					if !noticeOK {
+						color = t.Warning
+					}
+					ui.Text(c, notice).FontSize(11).TextColor(color)
 				}
 			})
-
-			if busy {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Spinner(c).Label("正在请求 V2EX")
-					ui.Text(c, "正在请求 V2EX…").FontSize(11).TextColor(t.TextMuted)
-				})
-			}
-			if notice != "" {
-				color := t.Accent
-				if !noticeOK {
-					color = t.Warning
-				}
-				ui.Text(c, notice).FontSize(11).TextColor(color)
-			}
 		})
+}
+
+// webStatTile is one compact readout box in the web session card.
+func webStatTile(c *ui.Context, label, value string, color ui.Color) {
+	t := c.Theme()
+	ui.Column(c).Grow(1).Padding(10, 12).Radius(9).
+		Background(t.Background).
+		Border(1, t.Border.Alpha(0.28)).
+		Gap(4).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, value).FontSize(12.5).FontWeight(600).TextColor(color)
+	})
 }
 
 // webActionButton is one small action of the web session card.
 func (v *View) webActionButton(c *ui.Context, label string, action func()) {
 	t := c.Theme()
-	ui.ButtonBase(c).Label(label).
-		Padding(5, 10).
-		Radius(6).
+	button := ui.ButtonBase(c).Label(label).
+		Height(32).
+		Padding(0, 12).
+		Radius(7).
+		Cursor(ui.CursorPointer).
 		Background(t.Background).
 		Border(1, t.Border.Alpha(0.4)).
-		Children(func() {
-			ui.Text(c, label).FontSize(11).TextColor(t.Text)
-		}).
-		OnClick(action)
+		Center()
+	button.Draw(func(p *ui.Painter, r ui.Rect) {
+		if button.Hovered() {
+			p.Fill(r, t.SurfaceHover, 7)
+		}
+	})
+	button.Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.Text)
+	}).OnClick(action)
 }

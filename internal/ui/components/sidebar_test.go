@@ -2,12 +2,71 @@ package components
 
 import (
 	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"mygo_demo/internal/api"
+	"mygo_demo/internal/database/repo"
 	"mygo_demo/internal/ui/components/icons"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// TestRenderNavSidebarPreview writes expanded and compact sidebar previews
+// in dark and light themes to .screenshots for visual review.
+func TestRenderNavSidebarPreview(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		name := "light"
+		theme := ui.LightTheme()
+		if dark {
+			name = "dark"
+			theme = ui.DarkTheme()
+		}
+		v := &View{
+			Nav:             "my-topics",
+			nodesLoaded:     true,
+			allNodes:        make([]api.AllNodeInfo, 1452),
+			favoritesRead:   true,
+			favoriteNodes:   map[string]bool{"go": true, "v2ex": true},
+			historyLoaded:   true,
+			historyItems:    make([]repo.HistoryTopic, 128),
+			subCacheLoaded:  true,
+			subCacheItems:   make([]repo.Subscription, 3),
+			notifications:   []api.Notification{{ID: 4}, {ID: 5}, {ID: 6}},
+			notifSeenID:     1,
+			upd:             updateState{version: "0.1.2"},
+			webCookie:       "A2=test",
+			webBalance:      "12 金币",
+			webDailyDate:    time.Now().Format("2006-01-02"),
+			webDailyKnown:   true,
+			webDailyClaimed: true,
+			webDailyDays:    7,
+		}
+		out := ui.Render(func(c *ui.Context) {
+			c.SetTheme(theme)
+			ui.Row(c).Fill().Background(theme.Background).Children(func() {
+				v.NavSidebar(c)
+			})
+		}, 1120, 680, 2)
+
+		path := filepath.Join("..", "..", "..", ".screenshots", "sidebar-nav-"+name+".png")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if err := png.Encode(f, out); err != nil {
+			f.Close()
+			t.Fatalf("encode: %v", err)
+		}
+		f.Close()
+	}
+}
 
 // TestSidebarWidthHonorsCollapsed checks that the manual collapse choice
 // narrows the rail even on a wide window, while a narrow window stays

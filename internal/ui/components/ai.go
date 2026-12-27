@@ -327,15 +327,16 @@ func (v *View) aiModelSelectButton(c *ui.Context) {
 	t := c.Theme()
 	var button ui.Element
 	button = ui.ButtonBase(c).Label("选择模型").
-		Height(34).
-		Padding(4, 12).
-		Radius(7).
+		Height(36).
+		Shrink(0).
+		Padding(4, 13).
+		Radius(8).
 		Cursor(ui.CursorPointer).
 		Background(t.Background).
-		Border(1, t.Border.Alpha(0.35)).
+		Border(1, t.Border.Alpha(0.45)).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			if button.Hovered() {
-				p.Fill(r, t.SurfaceHover, 7)
+				p.Fill(r, t.SurfaceHover, 8)
 			}
 		})
 	button.Children(func() {
@@ -545,27 +546,6 @@ func aiFieldLabel(c *ui.Context, label, hint string) {
 	})
 }
 
-// aiIconButton is a square outlined icon action of the AI settings card.
-func aiIconButton(c *ui.Context, label string, icon *ui.SVG, action func()) {
-	t := c.Theme()
-	var button ui.Element
-	button = ui.ButtonBase(c).Label(label).
-		Size(34, 34).
-		Radius(7).
-		Center().
-		Cursor(ui.CursorPointer).
-		Background(t.Background).
-		Border(1, t.Border.Alpha(0.35)).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			if button.Hovered() {
-				p.Fill(r, t.SurfaceHover, 7)
-			}
-		})
-	button.Children(func() {
-		ui.Icon(c, icon).FontSize(15).TextColor(t.TextMuted)
-	}).OnClick(action)
-}
-
 // aiSettingCard edits the OpenAI-compatible connection used by the topic
 // window's AI summary: base URL, API key, model, model picker and saving.
 func (v *View) aiSettingCard(c *ui.Context) {
@@ -585,131 +565,89 @@ func (v *View) aiSettingCard(c *ui.Context) {
 		modelHint = fmt.Sprintf("已缓存 %d 个模型", len(v.AIModels))
 	}
 
-	ui.Column(c).FillWidth().
-		Padding(14, 16).
-		Radius(10).
-		Background(t.Surface).
-		Gap(12).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Box(c).Size(34, 34).Radius(9).
-					Background(t.Accent.Alpha(0.12)).
-					Border(1, t.Accent.Alpha(0.2)).
-					Center().
-					Children(func() {
-						ui.Icon(c, icons.Sparkles).FontSize(17).TextColor(t.Accent)
+	settingCardShell(c, icons.Sparkles, "AI 模型", "用于主题 AI 总结 · 兼容 OpenAI 接口",
+		func() { settingStatusPill(c, status, statusColor) },
+		func() {
+			ui.Column(c).FillWidth().Gap(12).Children(func() {
+				ui.Column(c).FillWidth().Gap(10).Children(func() {
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						aiFieldLabel(c, "服务地址", "OpenAI 兼容")
+						field := styleSettingInput(c, ui.TextInput(c, &v.AIBaseURLInput).
+							Placeholder("例如 https://api.openai.com/v1 或 http://127.0.0.1:11434/v1").
+							Label("AI 服务地址")).
+							FillWidth()
+						if field.Submitted() {
+							v.saveAIConfig()
+						}
 					})
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "AI 模型").FontSize(13.5).FontWeight(700).TextColor(t.Text)
-					ui.Text(c, "用于主题 AI 总结 · 兼容 OpenAI 接口").
-						FontSize(11).TextColor(t.TextMuted).SingleLine()
-				})
-				ui.Row(c).Padding(3, 9).Radius(999).
-					Background(statusColor.Alpha(0.12)).
-					AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(statusColor)
-					ui.Text(c, status).FontSize(10.5).FontWeight(600).TextColor(statusColor)
-				})
-			})
 
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						aiFieldLabel(c, "API Key", "本地服务可留空 · DPAPI 加密保存")
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							keyField := styleSettingInput(c, ui.TextInput(c, &v.AIAPIKeyInput).
+								Placeholder("sk-...；本地服务可留空").
+								Label("AI API Key")).
+								Grow(1)
+							if !v.AIAPIKeyVisible {
+								keyField = keyField.Password()
+							}
+							keySubmitted := keyField.Submitted()
 
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					aiFieldLabel(c, "服务地址", "OpenAI 兼容")
-					field := ui.TextInput(c, &v.AIBaseURLInput).
-						FontSize(12).
-						Height(34).
-						Padding(4, 10).
-						Radius(7).
-						Background(t.Background).
-						Border(1, t.Border.Alpha(0.35)).
-						Placeholder("例如 https://api.openai.com/v1 或 http://127.0.0.1:11434/v1").
-						Label("AI 服务地址").
-						FillWidth()
-					if field.Submitted() {
-						v.saveAIConfig()
-					}
-				})
-
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					aiFieldLabel(c, "API Key", "本地服务可留空 · DPAPI 加密保存")
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						keyField := ui.TextInput(c, &v.AIAPIKeyInput).
-							FontSize(12).
-							Height(34).
-							Padding(4, 10).
-							Radius(7).
-							Background(t.Background).
-							Border(1, t.Border.Alpha(0.35)).
-							Placeholder("sk-...；本地服务可留空").
-							Label("AI API Key").
-							Grow(1)
-						if !v.AIAPIKeyVisible {
-							keyField = keyField.Password()
-						}
-						keySubmitted := keyField.Submitted()
-
-						icon := icons.Eye
-						toggleLabel := "显示 API Key"
-						if v.AIAPIKeyVisible {
-							icon = icons.EyeOff
-							toggleLabel = "隐藏 API Key"
-						}
-						aiIconButton(c, toggleLabel, icon, func() {
-							v.AIAPIKeyVisible = !v.AIAPIKeyVisible
-							v.invalidate()
+							icon := icons.Eye
+							toggleLabel := "显示 API Key"
+							if v.AIAPIKeyVisible {
+								icon = icons.EyeOff
+								toggleLabel = "隐藏 API Key"
+							}
+							settingIconButton(c, toggleLabel, icon, func() {
+								v.AIAPIKeyVisible = !v.AIAPIKeyVisible
+								v.invalidate()
+							})
+							if keySubmitted {
+								v.saveAIConfig()
+							}
 						})
-						if keySubmitted {
-							v.saveAIConfig()
-						}
+					})
+
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						aiFieldLabel(c, "模型", modelHint)
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							modelField := styleSettingInput(c, ui.TextInput(c, &v.AIModelInput).
+								Placeholder("例如 gpt-4o-mini").
+								Label("AI 模型")).
+								Grow(1)
+							if modelField.Submitted() {
+								v.saveAIConfig()
+							}
+							v.aiModelSelectButton(c)
+						})
 					})
 				})
 
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					aiFieldLabel(c, "模型", modelHint)
-					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						modelField := ui.TextInput(c, &v.AIModelInput).
-							FontSize(12).
-							Height(34).
-							Padding(4, 10).
-							Radius(7).
-							Background(t.Background).
-							Border(1, t.Border.Alpha(0.35)).
-							Placeholder("例如 gpt-4o-mini").
-							Label("AI 模型").
-							Grow(1)
-						if modelField.Submitted() {
-							v.saveAIConfig()
+				ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
+
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+						switch {
+						case busy:
+							ui.Spinner(c).Label("正在获取 AI 模型")
+							ui.Text(c, "正在获取模型…").FontSize(11).TextColor(t.TextMuted)
+						case notice != "":
+							color := t.Success
+							icon := icons.CheckCircle
+							if !noticeOK {
+								color = t.Warning
+								icon = icons.AlertCircle
+							}
+							ui.Icon(c, icon).FontSize(13).TextColor(color)
+							ui.Text(c, notice).FontSize(11).TextColor(color).Grow(1)
+						default:
+							ui.Text(c, "修改后点击「保存配置」生效").
+								FontSize(11).TextColor(t.TextMuted)
 						}
-						v.aiModelSelectButton(c)
 					})
+					settingButton(c, "保存配置", "保存配置", true, v.saveAIConfig)
 				})
-			})
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
-					switch {
-					case busy:
-						ui.Spinner(c).Label("正在获取 AI 模型")
-						ui.Text(c, "正在获取模型…").FontSize(11).TextColor(t.TextMuted)
-					case notice != "":
-						color := t.Success
-						icon := icons.CheckCircle
-						if !noticeOK {
-							color = t.Warning
-							icon = icons.AlertCircle
-						}
-						ui.Icon(c, icon).FontSize(13).TextColor(color)
-						ui.Text(c, notice).FontSize(11).TextColor(color).Grow(1)
-					default:
-						ui.Text(c, "修改后点击「保存配置」生效").
-							FontSize(11).TextColor(t.TextMuted)
-					}
-				})
-				aiActionButton(c, "保存配置", true, v.saveAIConfig)
 			})
 		})
 }

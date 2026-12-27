@@ -205,52 +205,39 @@ func (v *View) notificationPollSettingRow(c *ui.Context) {
 	t := c.Theme()
 	enabled, seconds := v.notificationPollSettings()
 
-	ui.Column(c).FillWidth().
-		Padding(12, 14).
-		Radius(8).
-		Background(t.Surface).
-		Gap(10).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "定时刷新通知").FontSize(13).
-						FontWeight(600).TextColor(t.Text)
-					ui.Text(c, "关闭后不再自动拉取消息，仍可手动刷新").
-						FontSize(11).TextColor(t.TextMuted)
+	settingCardShell(c, icons.Bell, "定时刷新通知", "关闭后不再自动拉取消息，仍可手动刷新",
+		func() {
+			toggle := ui.Switch(c, &v.NotifPollEnabled).Label("定时刷新通知")
+			if toggle.Changed() {
+				v.applyNotificationPollEnabled()
+			}
+		},
+		func() {
+			ui.Column(c).FillWidth().Gap(10).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "刷新间隔").FontSize(12).FontWeight(600).
+						TextColor(t.Text).Grow(1)
+					status := "每 " + notificationIntervalLabel(seconds) + "检查一次"
+					if !enabled {
+						status = "自动刷新已关闭"
+					}
+					ui.Text(c, status).FontSize(11).TextColor(t.TextMuted)
 				})
 
-				toggle := ui.Switch(c, &v.NotifPollEnabled).
-					Label("定时刷新通知")
-				if toggle.Changed() {
-					v.applyNotificationPollEnabled()
-				}
+				ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+					for _, option := range notificationIntervals {
+						v.notificationIntervalChip(c, option, seconds)
+					}
+					// A saved custom interval keeps a chip of its own, so the
+					// current setting always shows as chosen.
+					if !isPresetNotificationInterval(seconds) {
+						v.notificationIntervalChip(c, seconds, seconds)
+					}
+				})
+
+				ui.Text(c, "间隔越短提醒越及时；最小 60 秒，API 限流为每小时 600 次请求。").
+					FontSize(11).TextColor(t.TextMuted)
 			})
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "刷新间隔").FontSize(12).
-					TextColor(t.TextMuted).Grow(1)
-				status := "每 " + notificationIntervalLabel(seconds) + "检查一次"
-				if !enabled {
-					status = "自动刷新已关闭"
-				}
-				ui.Text(c, status).FontSize(11).TextColor(t.TextMuted)
-			})
-
-			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-				for _, option := range notificationIntervals {
-					v.notificationIntervalChip(c, option, seconds)
-				}
-				// A saved custom interval keeps a chip of its own, so the
-				// current setting always shows as chosen.
-				if !isPresetNotificationInterval(seconds) {
-					v.notificationIntervalChip(c, seconds, seconds)
-				}
-			})
-
-			ui.Text(c, "间隔越短提醒越及时；最小 60 秒，API 限流为每小时 600 次请求。").
-				FontSize(11).TextColor(t.TextMuted)
 		})
 }
 
@@ -261,28 +248,33 @@ func (v *View) notificationIntervalChip(c *ui.Context, seconds, current int) {
 	selected := seconds == current
 
 	background := t.Background
-	border := t.Border.Alpha(0.4)
+	border := t.Border.Alpha(0.35)
 	textColor := t.TextMuted
 	weight := 400
 	if selected {
-		background = t.Accent.Alpha(0.12)
-		border = t.Accent.Alpha(0.45)
+		background = t.Accent.Alpha(0.13)
+		border = t.Accent.Alpha(0.5)
 		textColor = t.Accent
 		weight = 600
 	}
 
-	ui.ButtonBase(c).Label("刷新间隔 "+notificationIntervalLabel(seconds)).
-		Padding(5, 10).
-		Radius(6).
+	button := ui.ButtonBase(c).Label("刷新间隔 "+notificationIntervalLabel(seconds)).
+		Padding(5, 12).
+		Radius(999).
+		Cursor(ui.CursorPointer).
 		Background(background).
-		Border(1, border).
-		Children(func() {
-			ui.Text(c, notificationIntervalLabel(seconds)).FontSize(11).
-				FontWeight(weight).TextColor(textColor)
-		}).
-		OnClick(func() {
-			v.applyNotificationPollInterval(seconds)
-		})
+		Border(1, border)
+	button.Draw(func(p *ui.Painter, r ui.Rect) {
+		if button.Hovered() && !selected {
+			p.Fill(r, t.SurfaceHover, r.H/2)
+		}
+	})
+	button.Children(func() {
+		ui.Text(c, notificationIntervalLabel(seconds)).FontSize(11).
+			FontWeight(weight).TextColor(textColor)
+	}).OnClick(func() {
+		v.applyNotificationPollInterval(seconds)
+	})
 }
 
 // fetchNotifications reads the newest page of reminders in the background

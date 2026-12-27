@@ -47,7 +47,7 @@ func (v *View) NavSidebar(c *ui.Context) {
 	if compact {
 		sidebar.Padding(6).Gap(4)
 	} else {
-		sidebar.Padding(10, 8)
+		sidebar.Padding(10)
 	}
 
 	sidebar.Children(func() {
@@ -55,60 +55,73 @@ func (v *View) NavSidebar(c *ui.Context) {
 			if v.SidebarCollapsed {
 				// The rail is only compact because the member collapsed it, so it
 				// carries the button that brings the labels back.
-				ui.Row(c).FillWidth().Center().Children(func() {
+				ui.Row(c).FillWidth().Padding(0, 0, 4, 0).Center().Children(func() {
 					v.sidebarToggleButton(c)
 				})
 			}
-			v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, true)
-			v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, true)
-			v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, true)
-			v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, true)
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
-			v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", true)
-			v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, true)
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.25)).MarginY(6)
-			v.navItem(c, "profile", "我的资料", icons.User, "", false, true)
-			v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, true)
-			v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", true)
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, true)
+				v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, true)
+				v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, true)
+				v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, true)
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.22)).MarginY(8)
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", true)
+				v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, true)
+			})
+			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.22)).MarginY(8)
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				v.navItem(c, "profile", "我的资料", icons.User, "", false, true)
+				v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, true)
+				v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", true)
+			})
 
 			ui.Box(c).Grow(1)
 			v.compactDailyButton(c)
 			return
 		}
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).
-			Padding(4, 6, 0, 2).Children(func() {
-			ui.Text(c, "浏览").FontSize(11).FontWeight(600).TextColor(t.TextMuted)
-			ui.Spacer(c)
-			v.sidebarToggleButton(c)
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			v.navGroupHeader(c, "浏览", true)
+			v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, false)
+			v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, false)
+			v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, false)
+			v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, false)
 		})
 
-		v.navItem(c, "nodes", "节点列表", icons.Nodes, nodeCount, false, false)
-		v.navItem(c, "hot", "热议主题", icons.TrendUp, "", false, false)
-		v.navItem(c, "history", "浏览记录", icons.History, historyCount, false, false)
-		v.navItem(c, "favorites", "收藏节点", icons.Star, favoriteCount, false, false)
+		ui.Box(c).Height(12)
 
-		ui.Box(c).Height(14)
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			v.navGroupHeader(c, "消息", false)
+			v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", false)
+			v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, false)
+		})
 
-		ui.Text(c, "消息").FontSize(11).FontWeight(600).
-			TextColor(t.TextMuted).
-			Margin(6, 6, 4, 4)
+		ui.Box(c).Height(12)
 
-		v.navItem(c, "messages", "消息通知", icons.Bell, unread, unread != "", false)
-		v.navItem(c, "subscriptions", "订阅主题", icons.Bookmark, subscriptionCount, false, false)
-
-		ui.Box(c).Height(14)
-
-		ui.Text(c, "账号").FontSize(11).FontWeight(600).
-			TextColor(t.TextMuted).
-			Margin(6, 6, 4, 4)
-
-		v.navItem(c, "profile", "我的资料", icons.User, "", false, false)
-		v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, false)
-		v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", false)
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			v.navGroupHeader(c, "账号", false)
+			v.navItem(c, "profile", "我的资料", icons.User, "", false, false)
+			v.navItem(c, "my-topics", "我的主题", icons.Topics, "", false, false)
+			v.navItem(c, "settings", "系统设置", icons.Gear, updateMark, updateMark != "", false)
+		})
 
 		ui.Box(c).Grow(1)
 		v.sidebarDailyCard(c)
+	})
+}
+
+// navGroupHeader draws one aligned group caption; only the first group
+// carries the collapse toggle so the label column lines up cleanly.
+func (v *View) navGroupHeader(c *ui.Context, title string, withToggle bool) {
+	t := c.Theme()
+	ui.Row(c).FillWidth().Height(28).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(11).FontWeight(600).TextColor(t.TextMuted)
+		ui.Spacer(c)
+		if withToggle {
+			v.sidebarToggleButton(c)
+		}
 	})
 }
 
@@ -138,13 +151,15 @@ func (v *View) sidebarToggleButton(c *ui.Context) {
 		tip = "展开侧边栏"
 	}
 
-	btn := ui.ButtonBase(c).Label(tip).Size(28, 28).Radius(6).
+	btn := ui.ButtonBase(c).Label(tip).Size(24, 24).Shrink(0).Radius(6).
 		Center().Cursor(ui.CursorPointer).Tooltip(tip)
+	iconColor := t.TextMuted
 	if btn.Hovered() {
 		btn.Background(t.SurfaceHover)
+		iconColor = t.Text
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).FontSize(16).TextColor(t.TextMuted)
+		ui.Icon(c, icon).FontSize(14).TextColor(iconColor)
 	})
 	btn.OnClick(func() {
 		v.SidebarCollapsed = !v.SidebarCollapsed
@@ -162,19 +177,29 @@ func (v *View) sidebarToggleButton(c *ui.Context) {
 func (v *View) navItem(c *ui.Context, id, label string, icon *ui.SVG, count string, badge, compact bool) {
 	t := c.Theme()
 	selected := v.Nav == id
-	background := ui.Transparent
-	foreground := t.Text
-	iconColor := t.TextMuted
-	if selected {
-		background = t.Accent.Alpha(0.10)
-		iconColor = t.Accent
-	}
 
 	item := ui.ButtonBase(c).
 		Cursor(ui.CursorPointer).
-		Label(label).FillWidth().Radius(6).
-		AlignItems(ui.Center).
-		Background(background)
+		Label(label).FillWidth().Radius(8).
+		AlignItems(ui.Center)
+
+	background := ui.Transparent
+	foreground := t.Text
+	iconColor := t.TextMuted
+	weight := 400
+	if selected {
+		background = t.Accent.Alpha(0.14)
+		iconColor = t.Accent
+		foreground = t.Accent
+		weight = 600
+	} else if item.Hovered() {
+		background = t.SurfaceHover
+		if !compact {
+			iconColor = t.Text
+		}
+	}
+	item = item.Background(background)
+
 	// Compact rail: the icon keeps its center, and the unread or update mark
 	// is a small dot pinned to the icon's top-right corner instead of sitting
 	// beside it, so adding a badge cannot shift the icon off-center.
@@ -191,18 +216,26 @@ func (v *View) navItem(c *ui.Context, id, label string, icon *ui.SVG, count stri
 			})
 		})
 	} else {
-		item.Height(34).Padding(0, 8).Gap(8).Children(func() {
+		item.Height(36).Padding(0, 10).Gap(10).Children(func() {
 			ui.Icon(c, icon).FontSize(16).TextColor(iconColor)
-			ui.Text(c, label).FontSize(13).TextColor(foreground).Grow(1).SingleLine()
+			ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(foreground).Grow(1).Shrink(1).SingleLine()
 			if count != "" {
 				if badge {
-					ui.Box(c).Padding(1, 7).Radius(999).Background(t.Accent).
+					ui.Box(c).Padding(2, 7).Radius(999).Shrink(0).Background(t.Accent).
 						Center().Children(func() {
 						ui.Text(c, count).FontSize(10).FontWeight(600).
-							TextColor(ui.Hex("#FFFFFF"))
+							TextColor(t.AccentText)
 					})
 				} else {
-					ui.Text(c, count).FontSize(11).TextColor(t.TextMuted)
+					countBg := t.Text.Alpha(0.06)
+					if selected {
+						countBg = t.Accent.Alpha(0.14)
+					}
+					ui.Box(c).Padding(2, 7).Radius(999).Shrink(0).Background(countBg).
+						Center().Children(func() {
+						ui.Text(c, count).FontSize(10.5).FontWeight(500).
+							TextColor(t.TextMuted)
+					})
 				}
 			}
 		})

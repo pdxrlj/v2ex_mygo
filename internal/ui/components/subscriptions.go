@@ -228,45 +228,28 @@ func (v *View) subscriptionSettingRow(c *ui.Context) {
 	subs, _ := v.subscriptionSnapshot()
 	count := len(subs)
 
-	ui.Column(c).FillWidth().
-		Padding(12, 14).
-		Radius(8).
-		Background(t.Surface).
-		Gap(10).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "主题订阅").FontSize(13).
-					FontWeight(600).TextColor(t.Text)
-				ui.Box(c).Padding(1, 8).Radius(999).
-					Background(t.Accent.Alpha(0.12)).
-					Children(func() {
-						ui.Text(c, fmt.Sprintf("已订阅 %d/%d", count, repo.MaxSubscriptions)).
-							FontSize(10).TextColor(t.Accent)
-					})
-				ui.Spacer(c)
-				ui.Text(c, "新回复汇总到订阅通知").
+	settingCardShell(c, icons.Bookmark, "主题订阅",
+		"应用需保持运行，按所选间隔检查；新回复汇总到订阅通知",
+		func() {
+			settingStatusPill(c, fmt.Sprintf("已订阅 %d/%d", count, repo.MaxSubscriptions), t.Accent)
+		},
+		func() {
+			ui.Column(c).FillWidth().Gap(10).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "查询间隔").FontSize(12).FontWeight(600).TextColor(t.Text).Grow(1)
+					ui.Text(c, "每 "+subscriptionIntervalLabel(interval)+"检查一次").
+						FontSize(11).TextColor(t.TextMuted)
+				})
+
+				ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+					for _, option := range subscriptionPollOptions {
+						v.subscriptionIntervalChip(c, option, interval)
+					}
+				})
+
+				ui.Text(c, "默认 30 分钟，最小 5 分钟；最多订阅 5 个主题。").
 					FontSize(11).TextColor(t.TextMuted)
 			})
-
-			ui.Text(c, "应用需保持运行；按所选间隔依次检查每个订阅的主题。").
-				FontSize(11).TextColor(t.TextMuted)
-
-			ui.Box(c).FillWidth().Height(1).Background(t.Border.Alpha(0.2))
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "查询间隔").FontSize(12).TextColor(t.TextMuted).Grow(1)
-				ui.Text(c, "每 "+subscriptionIntervalLabel(interval)+"检查一次").
-					FontSize(11).TextColor(t.TextMuted)
-			})
-
-			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-				for _, option := range subscriptionPollOptions {
-					v.subscriptionIntervalChip(c, option, interval)
-				}
-			})
-
-			ui.Text(c, "默认 30 分钟，最小 5 分钟；最多订阅 5 个主题。").
-				FontSize(11).TextColor(t.TextMuted)
 		})
 }
 
@@ -275,17 +258,18 @@ func (v *View) subscriptionIntervalChip(c *ui.Context, seconds, current int) {
 	t := c.Theme()
 	selected := seconds == current
 
-	background, border := t.Background, t.Border.Alpha(0.4)
+	background, border := t.Background, t.Border.Alpha(0.35)
 	textColor, weight := t.TextMuted, 400
 	if selected {
-		background, border = t.Accent.Alpha(0.12), t.Accent.Alpha(0.45)
+		background, border = t.Accent.Alpha(0.13), t.Accent.Alpha(0.5)
 		textColor, weight = t.Accent, 600
 	}
 
 	label := subscriptionIntervalLabel(seconds)
 	ui.ButtonBase(c).Label("订阅查询间隔 "+label).
-		Padding(5, 10).
-		Radius(6).
+		Padding(5, 12).
+		Radius(999).
+		Cursor(ui.CursorPointer).
 		Background(background).
 		Border(1, border).
 		Children(func() {

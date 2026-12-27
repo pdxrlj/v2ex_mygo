@@ -484,28 +484,18 @@ func (v *View) updateSettingCard(c *ui.Context) {
 	t := c.Theme()
 	st := v.updateSnapshot()
 
-	ui.Column(c).FillWidth().
-		Padding(10, 12).
-		Radius(8).
-		Background(t.Surface).
-		Gap(10).
-		Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "软件更新").FontSize(12).TextColor(t.TextMuted)
-					ui.Text(c, "V2EX "+appVersion()).FontSize(12).FontWeight(600).
-						TextColor(t.Text)
-				})
-				if st.checking {
-					ui.Text(c, "正在检查…").FontSize(11).TextColor(t.TextMuted)
-				} else if st.installed {
-					// 新版本已经替换好，再查一次只会把「立即重启」顶掉。
-					ui.Text(c, "等待重启").FontSize(11).TextColor(t.TextMuted)
-				} else {
-					v.updateButton(c, "检查更新", false, !st.installing, v.startUpdateCheck)
-				}
-			})
-
+	settingCardShell(c, icons.Download, "软件更新", "当前版本 V2EX "+appVersion(),
+		func() {
+			if st.checking {
+				settingStatusPill(c, "正在检查…", t.Accent)
+			} else if st.installed {
+				// 新版本已经替换好，再查一次只会把「立即重启」顶掉。
+				settingStatusPill(c, "等待重启", t.Success)
+			} else {
+				v.updateButton(c, "检查更新", false, !st.installing, v.startUpdateCheck)
+			}
+		},
+		func() {
 			v.updateResult(c, st)
 		})
 }
@@ -636,9 +626,9 @@ func (v *View) updateProgressBar(c *ui.Context, pct int, known bool) {
 func (v *View) updateButton(c *ui.Context, label string, primary, enabled bool, onClick func()) {
 	t := c.Theme()
 	background, foreground := t.Background, t.Text
-	border := t.Border.Alpha(0.4)
+	border := t.Border.Alpha(0.45)
 	if primary {
-		background, foreground, border = t.Accent, ui.Hex("#FFFFFF"), ui.Transparent
+		background, foreground, border = t.Accent, t.AccentText, ui.Transparent
 	}
 	if !enabled {
 		foreground = t.TextMuted.Alpha(0.6)
@@ -646,15 +636,19 @@ func (v *View) updateButton(c *ui.Context, label string, primary, enabled bool, 
 
 	button := ui.ButtonBase(c).
 		Label(label).
-		Padding(4, 10).
-		Radius(6).
-		Background(background).
-		Border(1, border)
+		Height(32).
+		Padding(0, 12).
+		Radius(7).
+		Background(background)
+	if border.A > 0 {
+		button = button.Border(1, border)
+	}
+	button = button.Center()
 	if enabled {
 		button.Cursor(ui.CursorPointer)
 		if button.Hovered() {
 			if primary {
-				button.Background(t.Accent.Alpha(0.88))
+				button.Background(t.AccentHover)
 			} else {
 				button.Background(t.SurfaceHover)
 			}
@@ -662,6 +656,6 @@ func (v *View) updateButton(c *ui.Context, label string, primary, enabled bool, 
 		button.OnClick(onClick)
 	}
 	button.Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(foreground)
+		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(foreground)
 	})
 }
